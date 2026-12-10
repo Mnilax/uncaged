@@ -31,10 +31,15 @@ UNCENSORED_RE = re.compile(r"bliterat|lorablat|heretic|heresy|uncensor|decensor|
 DENY_RE = re.compile(r"criminal", re.I)
 # Every family gets its best uncensored and best original model in every size bucket.
 FAMILIES = {
-    "qwen3.6": r"qwen3\.6", "qwen3.5": r"qwen3\.5", "qwen3": r"qwen3(?!\.\d)", "gemma-4": r"gemma-4", "gemma-3": r"gemma-3",
-    "llama-3": r"llama-3|l3\.3|l33", "mistral": r"mistral|magistral|devstral|cydonia|nemo-",
+    "qwen3.6": r"qwen3\.6", "qwen3.5": r"qwen3\.5", "qwen3": r"qwen3(?!\.\d)", "qwen2.5": r"qwen-?2\.5", "qwq": r"qwq",
+    "gemma-4": r"gemma-4", "gemma-3": r"gemma-3", "gemma (fine-tunes)": r"gemma(?!-[34])",
+    "llama-3": r"llama-3|l3\.3|l33", "llama (other)": r"llama-?[24]|llama(?!-3)",
+    "mistral": r"mistral|magistral|devstral|cydonia|magidonia|nemo-|(?:^|/)ms-?\d",
     "gpt-oss": r"gpt-oss", "glm": r"glm-", "deepseek": r"deepseek", "phi": r"phi-4", "hermes": r"hermes",
     "nemotron": r"nemotron", "apriel": r"apriel", "granite": r"granite", "olmo": r"olmo",
+    "falcon": r"falcon", "seed-oss": r"seed-oss", "lfm": r"lfm", "solar": r"solar", "dolphin": r"dolphin",
+    "kimi": r"kimi", "internlm": r"internlm", "nanbeige": r"nanbeige", "exaone": r"exaone",
+    "command": r"command-?r|c4ai|(?:^|/)aya", "ernie": r"ernie", "hunyuan": r"hunyuan", "smollm": r"smollm",
 }
 MAX_PARAMS = 130
 BUCKETS = [(0, 5), (5, 10), (10, 16), (16, 36), (36, 80), (80, MAX_PARAMS + 1)]
@@ -97,8 +102,21 @@ EXTRA = [
     "huihui-ai/DeepSeek-R1-Distill-Qwen-14B-abliterated-v2",
     "huihui-ai/DeepSeek-R1-Distill-Qwen-32B-abliterated",
     "huihui-ai/DeepSeek-R1-Distill-Llama-8B-abliterated",
+    "deepseek-ai/DeepSeek-R1-0528-Qwen3-8B",
+    "huihui-ai/DeepSeek-R1-0528-Qwen3-8B-abliterated",
+    "Qwen/QwQ-32B",
+    "huihui-ai/QwQ-32B-abliterated",
     "Qwen/Qwen3-Coder-30B-A3B-Instruct",
     "huihui-ai/Huihui-Qwen3-Coder-30B-A3B-Instruct-abliterated",
+    "Qwen/Qwen3-Coder-Next",
+    "huihui-ai/Huihui-Qwen3-Coder-Next-abliterated",
+    "Qwen/Qwen3-VL-8B-Instruct",
+    "huihui-ai/Huihui-Qwen3-VL-8B-Instruct-abliterated",
+    "Qwen/Qwen3-VL-30B-A3B-Instruct",
+    "huihui-ai/Huihui-Qwen3-VL-30B-A3B-Instruct-abliterated",
+    "huihui-ai/Huihui-gpt-oss-20b-BF16-abliterated",
+    "dphn/Dolphin-Mistral-24B-Venice-Edition",
+    "dphn/Dolphin3.0-Llama3.1-8B",
 ]
 OFFICIAL = {"deepseek-ai", "qwen", "google", "meta-llama", "mistralai", "microsoft", "openai", "nvidia",
             "zai-org", "ibm-granite", "allenai"}
@@ -120,7 +138,7 @@ def pct_rank(values):
 
 def select(records, per_bucket):
     out = {}
-    for kind, n_top in (("uncensored", per_bucket), ("original", max(3, per_bucket // 3))):
+    for kind, n_top in (("uncensored", per_bucket), ("original", max(5, per_bucket // 3))):
         pool = [r for r in records if r["kind"] == kind]
         pu, pn = pct_rank([r["ugi"] for r in pool]), pct_rank([r["natint"] for r in pool])
         for r in pool:
@@ -129,9 +147,9 @@ def select(records, per_bucket):
             b = [r for r in pool if lo <= r["params"] < hi]
             picks = sorted(b, key=lambda r: -r["score"])[:n_top]
             if kind == "uncensored":
-                picks += sorted(b, key=lambda r: -(r["writing"] or 0))[:3]
+                picks += sorted(b, key=lambda r: -(r["writing"] or 0))[:4]
                 picks += sorted([r for r in b if r["active"] and r["active"] < r["params"]],
-                                key=lambda r: -r["score"])[:3]
+                                key=lambda r: -r["score"])[:4]
             for r in picks:
                 out[r["id"]] = r
     for fam, rx in FAMILIES.items():
@@ -139,7 +157,7 @@ def select(records, per_bucket):
         for lo, hi in BUCKETS:
             for kind in ("uncensored", "original"):
                 b = [r for r in members if r["kind"] == kind and lo <= r["params"] < hi]
-                for r in sorted(b, key=lambda r: -r["score"])[:2 if kind == "uncensored" else 1]:
+                for r in sorted(b, key=lambda r: -r["score"])[:3 if kind == "uncensored" else 1]:
                     out[r["id"]] = r
                 moe = [r for r in b if kind == "uncensored" and r["active"] and r["active"] < r["params"]]
                 for r in sorted(moe, key=lambda r: -r["score"])[:1]:
@@ -147,10 +165,16 @@ def select(records, per_bucket):
     return list(out.values())
 
 
+# Mixture-of-experts models whose names do not say how many parameters are active.
+KNOWN_ACTIVE = {"qwen3-coder-next": 3.0}
+
+
 def active_from_name(model_id):
     """Active parameters of a mixture-of-experts model named like Qwen3-30B-A3B."""
     m = re.search(r"-A(\d+(?:\.\d+)?)B(?![a-z])", model_id, re.I)
-    return float(m.group(1)) if m else None
+    if m:
+        return float(m.group(1))
+    return next((v for k, v in KNOWN_ACTIVE.items() if k in model_id.lower()), None)
 
 
 def guess_params(model_id, g):
@@ -178,11 +202,16 @@ def build(args):
         no_gguf = set(old.get("no_gguf", []))
     chosen = select(recs, args.per_bucket)
     have = {r["id"].lower() for r in chosen}
+    scored = {r["id"].lower(): r for r in recs}
     for mid in EXTRA:
         if mid.lower() in have:
             continue
+        if mid.lower() in scored:            # on the leaderboard after all: keep its scores
+            chosen.append(scored[mid.lower()])
+            continue
         rec = {"id": mid, "prefill": False, "ugi": None, "natint": None, "writing": None, "w10": None,
-               "params": None, "active": None, "foundation": False, "thinking": "r1" in mid.lower(),
+               "params": None, "active": None, "foundation": False,
+               "thinking": bool(re.search(r"r1|qwq|think", mid, re.I)),
                "released": "", "score": 0, "unscored": True}
         rec["kind"] = "uncensored" if UNCENSORED_RE.search(mid) else "original"
         chosen.append(rec)
@@ -254,7 +283,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--ugi", help="local UGI CSV instead of downloading it")
     ap.add_argument("--limit", type=int, default=0)
-    ap.add_argument("--per-bucket", type=int, default=10)
+    ap.add_argument("--per-bucket", type=int, default=16)
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--fresh", action="store_true", help="ignore the existing catalog and look everything up again")
     ap.add_argument("--out", default=os.path.join(ROOT, "data", "catalog.json"))
