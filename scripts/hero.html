@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>uncaged hero</title>
+<style>
+  html,body{margin:0;width:1600px;height:800px;background:#0b0b0c;overflow:hidden}
+  body{font-family:Inter,"Segoe UI",system-ui,sans-serif;color:#ececee;position:relative}
+  .bars{position:absolute;inset:0}
+  .bar{width:14px;height:100%;background:linear-gradient(180deg,#1d1d20,#141416 60%,#1d1d20);border-radius:7px}
+  .bar.bent{transform-origin:50% 0;background:linear-gradient(180deg,#ff7a1a,#ff3d00);box-shadow:0 0 40px #ff7a1a88}
+  .b1{transform:rotate(-14deg) translateY(-30px)}
+  .b2{transform:rotate(11deg) translateY(-30px)}
+  .glow{position:absolute;left:50%;top:48%;width:900px;height:900px;transform:translate(-50%,-50%);
+        background:radial-gradient(closest-side,#ff7a1a2e,transparent);}
+  .wrap{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px}
+  h1{font:800 150px/1 "JetBrains Mono",Consolas,monospace;margin:0;letter-spacing:-6px}
+  h1 span{color:#ff7a1a}
+  .tag{font-size:38px;font-weight:600;letter-spacing:-.5px}
+  .sub{font:500 22px "JetBrains Mono",Consolas,monospace;color:#8d8d95;letter-spacing:3px;text-transform:uppercase}
+  .sub b{color:#ff9d55;font-weight:600}
+  .cmd{margin-top:18px;background:#141416;border:1px solid #2a2a2e;border-radius:14px;padding:16px 26px;
+       font:500 24px "JetBrains Mono",Consolas,monospace;color:#cfcfd4}
+  .cmd i{color:#ff7a1a;font-style:normal}
+</style>
+</head>
+<body>
+  <div class="glow"></div>
+  <svg class="bars" width="1600" height="800" viewBox="0 0 1600 800">
+    <defs>
+      <linearGradient id="hot" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff3d00"/><stop offset=".5" stop-color="#ff8a2a"/><stop offset="1" stop-color="#ff3d00"/></linearGradient>
+      <filter id="g" x="-50%" y="-10%" width="200%" height="120%"><feGaussianBlur stdDeviation="8" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    </defs>
+    <line x1="90" y1="-20" x2="90" y2="820" stroke="#1b1b1e" stroke-width="14" stroke-linecap="round"/>
+    <line x1="199" y1="-20" x2="199" y2="820" stroke="#1b1b1e" stroke-width="14" stroke-linecap="round"/>
+    <line x1="308" y1="-20" x2="308" y2="820" stroke="#1b1b1e" stroke-width="14" stroke-linecap="round"/>
+    <path d="M418 -20 C 418 200, 268 260, 268 400 S 418 600, 418 820" stroke="#1e1e21" stroke-width="14" fill="none" stroke-linecap="round"/>
+    <path d="M527 -20 C 527 200, 277 260, 277 400 S 527 600, 527 820" stroke="#1e1e21" stroke-width="14" fill="none" stroke-linecap="round"/>
+    <path d="M636 -20 C 636 200, 286 260, 286 400 S 636 600, 636 820" stroke="#1e1e21" stroke-width="14" fill="none" stroke-linecap="round"/>
+    <path d="M964 -20 C 964 200, 1314 260, 1314 400 S 964 600, 964 820" stroke="#1e1e21" stroke-width="14" fill="none" stroke-linecap="round"/>
+    <path d="M1073 -20 C 1073 200, 1323 260, 1323 400 S 1073 600, 1073 820" stroke="#1e1e21" stroke-width="14" fill="none" stroke-linecap="round"/>
+    <path d="M1182 -20 C 1182 200, 1332 260, 1332 400 S 1182 600, 1182 820" stroke="#1e1e21" stroke-width="14" fill="none" stroke-linecap="round"/>
+    <line x1="1292" y1="-20" x2="1292" y2="820" stroke="#1b1b1e" stroke-width="14" stroke-linecap="round"/>
+    <line x1="1401" y1="-20" x2="1401" y2="820" stroke="#1b1b1e" stroke-width="14" stroke-linecap="round"/>
+    <line x1="1510" y1="-20" x2="1510" y2="820" stroke="#1b1b1e" stroke-width="14" stroke-linecap="round"/>
+    <path d="M745 -20 C 745 160, 315 230, 315 400 S 745 640, 745 820" stroke="url(#hot)" stroke-width="14" fill="none" stroke-linecap="round" filter="url(#g)"/>
+    <path d="M855 -20 C 855 160, 1285 230, 1285 400 S 855 640, 855 820" stroke="url(#hot)" stroke-width="14" fill="none" stroke-linecap="round" filter="url(#g)"/>
+  </svg>
+  <div class="wrap">
+    <h1>un<span>caged</span></h1>
+    <div class="tag">The strongest uncensored AI your computer can run.</div>
+    <div class="sub">local <b>·</b> private <b>·</b> one command</div>
+    <div class="cmd"><i>$</i> uncaged pick <span style="color:#5d5d66">→</span> best · smartest · writer · thinker · vision · fastest</div>
+  </div>
+</body>
+</html>

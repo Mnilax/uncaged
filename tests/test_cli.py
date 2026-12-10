@@ -1,0 +1,95 @@
+"""End-to-end CLI runs against the fake Ollama server and the real catalog."""
+import contextlib
+import io
+import json
+import os
+import shutil
+import socket
+import sys
+import tempfile
+import threading
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+
+from http.server import ThreadingHTTPServer  # noqa: E402
+
+import fake_ollama  # noqa: E402
+from uncaged import catalog, cli, ollama, paths  # noqa: E402
+
+HAS_CATALOG = os.path.exists(paths.bundled_catalog())
+
+
+def run(*argv):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = cli.main(list(argv))
+    return code, out.getvalue()
+
+
+@unittest.skipUnless(HAS_CATALOG, "data/catalog.json not built yet")
+class CLI(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.home = tempfile.mkdtemp()
+        os.environ["UNCAGED_HOME"] = cls.home
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()
+        cls.srv = ThreadingHTTPServer(("127.0.0.1", port), fake_ollama.H)
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        ollama.HOST = "http://127.0.0.1:%d" % port
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        shutil.rmtree(cls.home, ignore_errors=True)
+
+    def test_catalog_is_sane(self):
+        cat = catalog.load()
+        self.assertGreater(len(cat["models"]), 30)
+        for m in cat["models"]:
+            self.assertIn(m["kind"], ("uncensored", "original"))
+            self.assertTrue(m["quants"], m["id"])
+            self.assertTrue(m["gguf_repo"].lower().endswith("gguf"), m["gguf_repo"])
+
+    def test_every_profile_gets_a_best_pick(self):
+        from uncaged import hw
+        cat = catalog.load()
+        for prof in hw.PROFILES:
+            p = catalog.picks(cat, hw.detect(prof))
+            self.assertIn("best", p, prof)
+            plan = p["best"]["model"]["plan"]
+            self.assertLessEqual(plan["need_gb"], hw.detect(prof)["budget_gb"], prof)
+
+    def test_bigger_machine_never_gets_a_weaker_best(self):
+        from uncaged import hw
+        cat = catalog.load()
+        order = ["laptop-8gb", "laptop-16gb", "rtx3060", "rtx5070ti", "rtx4090", "rtx5090"]
+        ranks = [catalog.picks(cat, hw.detect(p))["best"]["model"]["rank"] for p in order]
+        self.assertEqual(ranks, sorted(ranks), ranks)
+
+    def test_pick_json(self):
+        code, out = run("pick", "--profile", "rtx3060", "--json")
+        self.assertEqual(code, 0)
+        data = json.loads(out)
+        self.assertIn("best", data["lanes"])
+
+    def test_install_test_remove(self):
+        code, out = run("install", "fast", "--profile", "rtx4090", "--yes", "--json")
+        self.assertEqual(code, 0)
+        res = json.loads(out)
+        self.assertEqual(res["name"], "uncaged")
+        self.assertGreater(res["tokens_per_s"], 0)
+        self.assertTrue(ollama.has("uncaged"))
+        code, out = run("test", "--limit", "3", "--json")
+        self.assertEqual(json.loads(out)["asked"], 3)
+        run("remove", "--yes")
+        self.assertFalse(ollama.has("uncaged"))
+
+
+if __name__ == "__main__":
+    unittest.main()
