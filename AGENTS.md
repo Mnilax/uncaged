@@ -22,7 +22,7 @@ for keyboard input. Never use `--profile` for the real machine; it simulates har
 
 1. `uncaged detect --json`. Show the machine in one short block (OS, CPU, RAM, GPU and VRAM, free disk, budget).
    Use only the numbers in the JSON.
-2. `uncaged pick --json`. Show each lane in one or two lines: `best`, `smart`, `writer`, `thinker`, `vision`, `fast`
+2. `uncaged pick --json`. Show each lane in one or two lines: `best`, `smart`, `writer`, `thinker`, `vision`, `fast`, `trending`
    (lanes with nothing that fits are missing). For each: name, UGI, NatInt, quant, download size, context.
    Also show `original` (the maker's own version) for comparison if present. Ask which one to install; `best` is the default.
    If the person names their own model or pastes a Hugging Face link, run `uncaged fit "<what they pasted>" --json`

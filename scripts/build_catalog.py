@@ -22,7 +22,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from uncaged import gguf, net  # noqa: E402
-from uncaged.hf import QUANTS, find_gguf  # noqa: E402
+from uncaged.hf import QUANTS, find_gguf, parse_files, tree  # noqa: E402
 
 UGI_CSV = "https://huggingface.co/spaces/DontPlanToEnd/UGI-Leaderboard/resolve/main/ugi-leaderboard-data.csv"
 UNCENSORED_RE = re.compile(r"bliterat|lorablat|heretic|heresy|uncensor|decensor|derestrict|refusal|amoral|"
@@ -122,6 +122,64 @@ OFFICIAL = {"deepseek-ai", "qwen", "google", "meta-llama", "mistralai", "microso
             "zai-org", "ibm-granite", "allenai"}
 
 
+# The most downloaded uncensored models on Hugging Face, whatever the leaderboard has scored.
+HF_KEYWORDS = ("abliterated", "heretic", "uncensored", "decensored", "derestricted", "lorablated", "amoral", "heresy")
+HF_TOP = 80
+# Other formats of the same weights (MLX, AWQ, FP8...) and adapters: not something Ollama runs.
+OTHER_FORMAT_RE = re.compile(r"mlx|awq|gptq|exl[23]|fp8|nvfp4|mxfp4|int[48]\b|bnb|[48]-?bit|onnx|lora(?!blat)|adapter|"
+                             r"w[48]a\d+|oq\d|-mtp\b|safetensors|eagle|draft", re.I)
+
+
+# Parts of image, video, speech and embedding pipelines that share chat-model names.
+NOT_CHAT_RE = re.compile(r"image-\d|text-?encoder|-pe-[it]2i|flux|sdxl|stable-?diffusion|diffusion|wan-?2|hunyuanvideo|"
+                         r"\btts\b|whisper|embed|rerank|\bvae\b|\bocr\b|t2i|i2i|t2v|i2v", re.I)
+
+
+def _key(model_id):
+    return re.sub(r"(-i1)?-gguf$", "", model_id.split("/", 1)[-1], flags=re.I).lower()
+
+
+def hf_top(known, limit=HF_TOP):
+    """Uncensored text and vision models most downloaded on Hugging Face that `known` does not cover yet.
+    Returns catalog candidates; a GGUF-only release keeps its GGUF repo as the id."""
+    groups = {}
+    for kw in HF_KEYWORDS:
+        try:
+            hits = net.get_json(f"https://huggingface.co/api/models?search={kw}&sort=downloads&limit={limit}")
+        except Exception as e:
+            print(f"HF search {kw} failed: {e}", file=sys.stderr)
+            continue
+        for h in hits:
+            mid = h.get("id", "")
+            if h.get("pipeline_tag") not in (None, "text-generation", "image-text-to-text"):
+                continue
+            if DENY_RE.search(mid) or OTHER_FORMAT_RE.search(mid) or NOT_CHAT_RE.search(mid) or "/" not in mid:
+                continue
+            groups.setdefault(_key(mid), []).append(h)
+    out = []
+    for key, hs in groups.items():
+        if key in known:
+            continue
+        base = [h for h in hs if not h["id"].lower().endswith("gguf")]
+        pick = max(base or hs, key=lambda h: h.get("downloads") or 0)
+        mid = pick["id"]
+        out.append({"id": mid, "prefill": False, "ugi": None, "natint": None, "writing": None, "w10": None,
+                    "params": None, "active": None, "foundation": False,
+                    "thinking": bool(re.search(r"think|r1\b|qwq|reason", mid, re.I)),
+                    "released": "", "score": 0, "unscored": True, "kind": "uncensored",
+                    "downloads": sum(h.get("downloads") or 0 for h in hs)})
+    out.sort(key=lambda r: -r["downloads"])
+    return out
+
+
+def gguf_for(model_id):
+    """A GGUF build for a model id, or the repo itself when the id already is a GGUF repo."""
+    if model_id.lower().endswith("gguf"):
+        files = tree(model_id)
+        return parse_files(model_id, files) if files else None
+    return find_gguf(model_id)
+
+
 def kind_of(rec):
     if rec["foundation"] or rec["id"].split("/")[0].lower() in OFFICIAL and not UNCENSORED_RE.search(rec["id"]):
         return "original"
@@ -136,7 +194,7 @@ def pct_rank(values):
     return lambda v: (sum(1 for x in s if x <= v) / n) if n else 0
 
 
-def select(records, per_bucket):
+def select(records, per_bucket, take_all=True):
     out = {}
     for kind, n_top in (("uncensored", per_bucket), ("original", max(5, per_bucket // 3))):
         pool = [r for r in records if r["kind"] == kind]
@@ -151,6 +209,10 @@ def select(records, per_bucket):
                 picks += sorted([r for r in b if r["active"] and r["active"] < r["params"]],
                                 key=lambda r: -r["score"])[:4]
             for r in picks:
+                out[r["id"]] = r
+    if take_all:
+        for r in records:
+            if r["kind"] == "uncensored":
                 out[r["id"]] = r
     for fam, rx in FAMILIES.items():
         members = [r for r in records if r["kind"] and re.search(rx, r["id"], re.I)]
@@ -192,6 +254,7 @@ def guess_params(model_id, g):
 
 def build(args):
     recs = load_ugi(args.ugi)
+    on_board = {_key(r["id"]) for r in recs if r.get("id")}
     for r in recs:
         r["kind"] = kind_of(r)
     recs = [r for r in recs if r["kind"] and r["params"] <= MAX_PARAMS and not DENY_RE.search(r["id"])]
@@ -215,6 +278,11 @@ def build(args):
                "released": "", "score": 0, "unscored": True}
         rec["kind"] = "uncensored" if UNCENSORED_RE.search(mid) else "original"
         chosen.append(rec)
+    if args.hf_top:
+        known = on_board | {_key(r["id"]) for r in chosen}
+        extra = hf_top(known, args.hf_top)
+        print(f"{len(extra)} more from the Hugging Face top", file=sys.stderr)
+        chosen += extra
     chosen.sort(key=lambda r: (r["kind"], -r["score"]))
     if args.limit:
         chosen = chosen[:args.limit]
@@ -227,7 +295,7 @@ def build(args):
             return r, g, m["arch"]
         if r["id"] in no_gguf:
             return r, None, "no GGUF (cached)"
-        g = find_gguf(r["id"])
+        g = gguf_for(r["id"])
         if not g:
             return r, None, "no GGUF"
         smallest = min(g["quants"].values(), key=lambda x: x["bytes"])
@@ -246,12 +314,19 @@ def build(args):
                 skipped.append(r["id"])
                 print(f"[{i}/{len(chosen)}] no GGUF  {r['id']}", file=sys.stderr)
                 continue
+            params = r["params"] or guess_params(r["id"], g)
+            if params and params > MAX_PARAMS:
+                print(f"[{i}/{len(chosen)}] too big ({params}B)  {r['id']}", file=sys.stderr)
+                continue
+            if r.get("downloads") and not arch:
+                print(f"[{i}/{len(chosen)}] unreadable header  {r['id']}", file=sys.stderr)
+                continue
             models.append({
                 "id": r["id"],
-                "name": r["id"].split("/", 1)[1],
+                "name": re.sub(r"(-i1)?-GGUF$", "", r["id"].split("/", 1)[1], flags=re.I),
                 "author": r["id"].split("/", 1)[0],
                 "kind": r["kind"],
-                "params_b": r["params"] or guess_params(r["id"], g),
+                "params_b": params,
                 "active_b": (r["active"] if r["active"] and r["params"] and r["active"] < r["params"]
                              else active_from_name(r["id"]) if not r["active"] else None),
                 "ugi": r["ugi"], "natint": r["natint"], "writing": r["writing"], "w10": r["w10"],
@@ -260,6 +335,7 @@ def build(args):
                 "vision": g["vision"] or bool(arch and arch.get("vision")),
                 "released": r["released"],
                 "unscored": bool(r.get("unscored")),
+                "downloads": r.get("downloads"),
                 "gguf_repo": g["repo"],
                 "quants": {q: g["quants"][q]["bytes"] for q in QUANTS if q in g["quants"]},
                 "arch": arch,
@@ -285,6 +361,8 @@ if __name__ == "__main__":
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--per-bucket", type=int, default=16)
     ap.add_argument("--workers", type=int, default=6)
+    ap.add_argument("--hf-top", type=int, default=HF_TOP,
+                    help="also take this many of the most downloaded models per uncensored keyword on Hugging Face (0: off)")
     ap.add_argument("--fresh", action="store_true", help="ignore the existing catalog and look everything up again")
     ap.add_argument("--out", default=os.path.join(ROOT, "data", "catalog.json"))
     build(ap.parse_args())

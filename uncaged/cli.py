@@ -33,6 +33,9 @@ def fmt_model(m, with_plan=True):
     tags = []
     if m.get("unscored"):
         tags.append("not scored on UGI yet")
+    if m.get("downloads"):
+        d = m["downloads"]
+        tags.append("%s downloads/month on HF" % ("%.1fM" % (d / 1e6) if d >= 1e6 else "%dK" % (d // 1000)))
     if m.get("active_b"):
         tags.append("MoE %gB active" % m["active_b"])
     if m.get("thinking"):
@@ -137,7 +140,7 @@ def cmd_pick(args):
             ui.dim("    uncensored pick: %+.1f UGI, %+.1f NatInt vs this original" % (
                 best["ugi"] - orig["ugi"], best["natint"] - orig["natint"]))
     ui.info("")
-    ui.info("Install one:  " + ui.bold("uncaged install best") + ui.grey("   (or smart, writer, thinker, vision, fast)"))
+    ui.info("Install one:  " + ui.bold("uncaged install best") + ui.grey("   (or smart, writer, thinker, vision, fast, trending)"))
 
 
 def cmd_list(args):

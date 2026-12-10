@@ -54,7 +54,9 @@ class CLI(unittest.TestCase):
         for m in cat["models"]:
             self.assertIn(m["kind"], ("uncensored", "original"))
             self.assertTrue(m["quants"], m["id"])
-            self.assertTrue(m["gguf_repo"].lower().endswith("gguf"), m["gguf_repo"])
+            # Some authors keep GGUF files in a repo without a -GGUF suffix; Ollama pulls those too.
+            self.assertRegex(m["gguf_repo"], r"^[\w.-]+/[\w.-]+$")
+            self.assertTrue(m.get("arch"), m["id"])
 
     def test_every_profile_gets_a_best_pick(self):
         from uncaged import hw

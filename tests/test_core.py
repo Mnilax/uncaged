@@ -115,6 +115,17 @@ class Picks(unittest.TestCase):
         self.assertEqual(p["best"]["model"]["name"], "big-smart")
         self.assertEqual(p["fast"]["model"]["name"], "moe")
 
+    def test_trending_lane_is_only_for_new_models(self):
+        c = dict(self.c, models=self.c["models"] + [
+            dict(model("hot-new", 12, 7.0), unscored=True, score=0, ugi=None, natint=None, downloads=5_000_000),
+            dict(model("warm-new", 12, 7.0), unscored=True, score=0, ugi=None, natint=None, downloads=900_000),
+        ])
+        p = catalog.picks(c, hw.detect("rtx3060"))
+        self.assertEqual(p["trending"]["model"]["name"], "hot-new")
+        others = [p[k]["model"]["name"] for k in p if k != "trending"]
+        self.assertNotIn("hot-new", others)
+        self.assertNotIn("trending", catalog.picks(self.c, hw.detect("rtx3060")))
+
     def test_original_is_separate(self):
         self.assertEqual(catalog.original_for(self.c, hw.detect("rtx3060"))["name"], "orig")
 

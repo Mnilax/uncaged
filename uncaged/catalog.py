@@ -23,6 +23,7 @@ LANES = [
     ("thinker", "Thinks first", "a reasoning model that thinks before it answers"),
     ("vision", "Sees images", "reads screenshots and photos"),
     ("fast", "Fastest", "small or mixture-of-experts: the quickest replies"),
+    ("trending", "Trending now", "the most downloaded uncensored model on Hugging Face, too new to be scored"),
 ]
 
 
@@ -106,6 +107,7 @@ def _lane_filter(lane):
         "thinker": lambda m: m.get("thinking"),
         "vision": lambda m: m.get("vision"),
         "fast": lambda m: (m.get("active_b") or m.get("params_b") or 99) <= 10,
+        "trending": lambda m: True,
     }[lane]
 
 
@@ -118,24 +120,27 @@ def _lane_key(lane):
         "thinker": lambda m: m["rank"],
         "vision": lambda m: m["rank"],
         "fast": lambda m: m["rank"] - 2 * (m.get("active_b") or m.get("params_b") or 0),
+        "trending": lambda m: m.get("downloads") or 0,
     }[lane]
 
 
 # How much worse (in each lane's own units) a different model may be before a repeat wins.
-DIVERSITY_MARGIN = {"best": 0, "smart": 1.5, "writer": 3, "thinker": 12, "vision": 12, "fast": 12}
+DIVERSITY_MARGIN = {"best": 0, "smart": 1.5, "writer": 3, "thinker": 12, "vision": 12, "fast": 12, "trending": 0}
 
 
 def picks(catalog, machine, kind="uncensored"):
     """One pick per lane, plus backups for the best lane. Lanes with nothing that fits are left out."""
-    pool = fitting(catalog, machine, kind)
-    scored = [m for m in pool if not m.get("unscored")]
-    pool = scored or pool
+    everything = fitting(catalog, machine, kind)
+    scored = [m for m in everything if not m.get("unscored")]
+    pool = scored or everything
+    # New releases the leaderboard has not scored get their own lane, ranked by Hugging Face downloads.
+    trending = [m for m in everything if m.get("unscored") and m.get("downloads") and m["plan"]["quant"] != "Q2_K"]
     # Keep the low end of NatInt out of "best": an uncensored model that knows nothing is not best.
     nat = sorted(m["natint"] for m in pool if m.get("natint") is not None)
     floor = nat[len(nat) // 4] if len(nat) >= 8 else 0
     result, used = {}, set()
     for lane, title, why in LANES:
-        cand = [m for m in pool if _lane_filter(lane)(m)]
+        cand = [m for m in (trending if lane == "trending" else pool) if _lane_filter(lane)(m)]
         if lane == "best":
             smart = [m for m in cand if (m.get("natint") or 0) >= floor]
             cand = smart or cand
@@ -144,7 +149,7 @@ def picks(catalog, machine, kind="uncensored"):
         key = _lane_key(lane)
         cand.sort(key=key, reverse=True)
         top = cand[0]
-        # Show a different model per lane when a close one exists, so six lanes mean six choices.
+        # Show a different model per lane when a close one exists, so every lane is its own choice.
         fresh = [m for m in cand if m["id"] not in used]
         if top["id"] in used and fresh and key(top) - key(fresh[0]) <= DIVERSITY_MARGIN[lane]:
             top = fresh[0]
