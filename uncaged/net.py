@@ -1,6 +1,7 @@
 """Tiny HTTP helpers on the standard library."""
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -9,6 +10,7 @@ from . import __version__
 
 UA = "uncaged/%s" % __version__
 TIMEOUT = 30
+RATE_LIMIT_WAITS = 2        # the catalog build raises this
 
 
 def _req(url, headers=None, data=None, method=None):
@@ -20,22 +22,40 @@ def _req(url, headers=None, data=None, method=None):
     return urllib.request.Request(url, headers=h, data=data, method=method)
 
 
+def _wait_for(e):
+    """Seconds a rate-limited server asks us to wait (Retry-After, or Hugging Face's RateLimit t=)."""
+    h = e.headers or {}
+    for v in (h.get("Retry-After"), (re.search(r"t=(\d+)", h.get("RateLimit") or "") or [None, None])[1]):
+        try:
+            return min(300, max(1, int(v)))
+        except (TypeError, ValueError):
+            continue
+    return 30
+
+
 def get(url, timeout=TIMEOUT, retries=2, headers=None):
-    last = None
-    for attempt in range(retries + 1):
+    last, waits = None, 0
+    attempt = 0
+    while attempt <= retries:
         try:
             with urllib.request.urlopen(_req(url, headers), timeout=timeout) as r:
                 return r.read()
         except urllib.error.HTTPError as e:
-            if e.code in (429, 500, 502, 503, 504) and attempt < retries:
+            if e.code == 429 and waits < RATE_LIMIT_WAITS:
+                waits += 1                    # a rate limit is not a failure: wait as asked, then go on
+                time.sleep(_wait_for(e))
+                continue
+            if e.code in (500, 502, 503, 504) and attempt < retries:
                 time.sleep(2 * (attempt + 1))
                 last = e
+                attempt += 1
                 continue
             raise
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             last = e
             if attempt < retries:
                 time.sleep(1 + attempt)
+            attempt += 1
     raise last
 
 

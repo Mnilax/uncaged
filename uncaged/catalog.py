@@ -23,6 +23,7 @@ LANES = [
     ("thinker", "Thinks first", "a reasoning model that thinks before it answers"),
     ("vision", "Sees images", "reads screenshots and photos"),
     ("fast", "Fastest", "small or mixture-of-experts: the quickest replies"),
+    ("popular", "Most popular", "the most downloaded uncensored model on Hugging Face that runs well here"),
     ("trending", "Trending now", "the most downloaded uncensored model on Hugging Face, too new to be scored"),
 ]
 
@@ -39,7 +40,24 @@ def load(path=None):
                 best = data
     if best is None:
         raise SystemExit("No model catalog found. Run: uncaged update")
-    return best
+    return annotate(best)
+
+
+TOP_SHOWN = 100     # "#N on HF" is shown up to here; below it is just a download count
+
+
+def annotate(cat):
+    """Number the uncensored models by Hugging Face downloads: hf_rank 1 is the most downloaded."""
+    ranked = sorted((m for m in cat["models"] if m["kind"] == "uncensored" and m.get("downloads")),
+                    key=lambda m: -m["downloads"])
+    for i, m in enumerate(ranked, 1):
+        m["hf_rank"] = i
+    return cat
+
+
+def is_direct(model, quant):
+    """True when Ollama cannot pull this build by tag (split, in a subfolder, or an alias name)."""
+    return bool((model.get("files") or {}).get(quant))
 
 
 def kv_gb(model, ctx):
@@ -60,7 +78,8 @@ def plan(model, machine, quant=None):
     for verdict, limit in (("fits", budget), ("slow", offload)):
         for q in quants:
             size = model["quants"].get(q, 0) / GB
-            if not size or size + 5 > disk:
+            # uncaged downloads a direct build itself, then Ollama copies it: twice the space for a while.
+            if not size or size * (2 if is_direct(model, q) else 1) + 5 > disk:
                 continue
             for ctx in CTX_STEPS:
                 if ctx > max_ctx and ctx != MIN_CTX:
@@ -107,6 +126,7 @@ def _lane_filter(lane):
         "thinker": lambda m: m.get("thinking"),
         "vision": lambda m: m.get("vision"),
         "fast": lambda m: (m.get("active_b") or m.get("params_b") or 99) <= 10,
+        "popular": lambda m: m.get("downloads") and m["plan"]["quant"] != "Q2_K",
         "trending": lambda m: True,
     }[lane]
 
@@ -120,12 +140,14 @@ def _lane_key(lane):
         "thinker": lambda m: m["rank"],
         "vision": lambda m: m["rank"],
         "fast": lambda m: m["rank"] - 2 * (m.get("active_b") or m.get("params_b") or 0),
+        "popular": lambda m: m.get("downloads") or 0,
         "trending": lambda m: m.get("downloads") or 0,
     }[lane]
 
 
 # How much worse (in each lane's own units) a different model may be before a repeat wins.
-DIVERSITY_MARGIN = {"best": 0, "smart": 1.5, "writer": 3, "thinker": 12, "vision": 12, "fast": 12, "trending": 0}
+DIVERSITY_MARGIN = {"best": 0, "smart": 1.5, "writer": 3, "thinker": 12, "vision": 12, "fast": 12, "popular": 0,
+                    "trending": float("inf")}     # a discovery lane: always show something new
 
 
 def picks(catalog, machine, kind="uncensored"):
@@ -140,7 +162,8 @@ def picks(catalog, machine, kind="uncensored"):
     floor = nat[len(nat) // 4] if len(nat) >= 8 else 0
     result, used = {}, set()
     for lane, title, why in LANES:
-        cand = [m for m in (trending if lane == "trending" else pool) if _lane_filter(lane)(m)]
+        src = trending if lane == "trending" else everything if lane == "popular" else pool
+        cand = [m for m in src if _lane_filter(lane)(m)]
         if lane == "best":
             smart = [m for m in cand if (m.get("natint") or 0) >= floor]
             cand = smart or cand
@@ -163,6 +186,19 @@ def picks(catalog, machine, kind="uncensored"):
                 result[lane]["same_as"] = prev
                 break
     return result
+
+
+def top(catalog, machine, n=25, fits_only=False):
+    """The uncensored models people download most on Hugging Face, with what each needs here."""
+    out = []
+    for m in sorted((m for m in catalog["models"] if m.get("hf_rank")), key=lambda m: m["hf_rank"]):
+        p = plan(m, machine)
+        if fits_only and (not p or p["verdict"] != "fits"):
+            continue
+        out.append(dict(m, plan=p))
+        if n and len(out) >= n:
+            break
+    return out
 
 
 def original_for(catalog, machine):

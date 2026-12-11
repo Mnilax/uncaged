@@ -22,7 +22,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from uncaged import gguf, net  # noqa: E402
-from uncaged.hf import QUANTS, find_gguf, parse_files, tree  # noqa: E402
+from uncaged.hf import (QUANTS, direct_files, file_url, find_gguf, params_from_sizes,  # noqa: E402
+                        parse_files, strays, tree)
 
 UGI_CSV = "https://huggingface.co/spaces/DontPlanToEnd/UGI-Leaderboard/resolve/main/ugi-leaderboard-data.csv"
 UNCENSORED_RE = re.compile(r"bliterat|lorablat|heretic|heresy|uncensor|decensor|derestrict|refusal|amoral|"
@@ -42,6 +43,7 @@ FAMILIES = {
     "command": r"command-?r|c4ai|(?:^|/)aya", "ernie": r"ernie", "hunyuan": r"hunyuan", "smollm": r"smollm",
 }
 MAX_PARAMS = 130
+PARSER = 2               # bump when hf.parse_files learns to read more repos
 BUCKETS = [(0, 5), (5, 10), (10, 16), (16, 36), (36, 80), (80, MAX_PARAMS + 1)]
 
 
@@ -124,8 +126,17 @@ OFFICIAL = {"deepseek-ai", "qwen", "google", "meta-llama", "mistralai", "microso
 
 
 # The most downloaded uncensored models on Hugging Face, whatever the leaderboard has scored.
-HF_KEYWORDS = ("abliterated", "heretic", "uncensored", "decensored", "derestricted", "lorablated", "amoral", "heresy")
-HF_TOP = 80
+HF_KEYWORDS = ("abliterated", "heretic", "uncensored", "decensored", "derestricted", "lorablated", "amoral", "heresy",
+               "obliterated", "unbound", "unrestricted", "unfiltered", "unaligned", "norefusal", "orthogonalized",
+               "jailbreak", "nsfw")
+HF_TOP = 1000            # per keyword: the most the API returns
+HF_MIN_DOWNLOADS = 1000  # a month, all builds of a model together
+# Accounts that publish GGUF builds of other people's models. A GGUF repo from anyone else counts as
+# its own model, even when the name matches.
+QUANTIZERS = {"mradermacher", "bartowski", "unsloth", "lmstudio-community", "quantfactory", "devquasar", "mungert",
+              "tensorblock", "second-state", "maziyarpanahi", "richarderkhov", "nikolaykozloff", "ggml-org",
+              "noctrex", "gaianet", "featherless-ai-quants", "duyntnet", "backyardai", "itlwas", "matrixc7",
+              "thebloke", "dagbs", "leafspark", "brooketh"}
 # Other formats of the same weights (MLX, AWQ, FP8...) and adapters: not something Ollama runs.
 OTHER_FORMAT_RE = re.compile(r"mlx|awq|gptq|exl[23]|fp8|nvfp4|mxfp4|int[48]\b|bnb|[48]-?bit|onnx|lora(?!blat)|adapter|"
                              r"w[48]a\d+|oq\d|-mtp\b|safetensors|eagle|draft", re.I)
@@ -133,52 +144,121 @@ OTHER_FORMAT_RE = re.compile(r"mlx|awq|gptq|exl[23]|fp8|nvfp4|mxfp4|int[48]\b|bn
 
 # Parts of image, video, speech and embedding pipelines that share chat-model names.
 NOT_CHAT_RE = re.compile(r"image-\d|text-?encoder|-pe-[it]2i|flux|sdxl|stable-?diffusion|diffusion|wan-?2|hunyuanvideo|"
-                         r"\btts\b|whisper|embed|rerank|\bvae\b|\bocr\b|t2i|i2i|t2v|i2v", re.I)
+                         r"\btts\b|whisper|embed|rerank|\bvae\b|\bocr\b|t2i|i2i|t2v|i2v|"
+                         r"llama-?guard|qwen\d*-?guard|shieldgemma|sguard|(?<!un)filter|classif|detector|reward-?model|\bjudge\b|"
+                         r"moderat|gpt-?2\b", re.I)
 
 
 def _key(model_id):
     return re.sub(r"(-i1)?-gguf$", "", model_id.split("/", 1)[-1], flags=re.I).lower()
 
 
-def hf_top(known, limit=HF_TOP):
-    """Uncensored text and vision models most downloaded on Hugging Face that `known` does not cover yet.
-    Returns catalog candidates; a GGUF-only release keeps its GGUF repo as the id."""
+def _is_gguf(model_id):
+    return model_id.lower().endswith("gguf")
+
+
+def _chat_hit(h):
+    mid = h.get("id", "")
+    return (h.get("pipeline_tag") in (None, "text-generation", "image-text-to-text") and "/" in mid
+            and not (DENY_RE.search(mid) or OTHER_FORMAT_RE.search(mid) or NOT_CHAT_RE.search(mid)))
+
+
+def hf_groups(limit=HF_TOP):
+    """Every chat model the uncensored keywords find on Hugging Face, grouped by name: {key: {repo: downloads}}."""
     groups = {}
     for kw in HF_KEYWORDS:
         try:
-            hits = net.get_json(f"https://huggingface.co/api/models?search={kw}&sort=downloads&limit={limit}")
+            hits = net.get_json(f"https://huggingface.co/api/models?search={kw}&sort=downloads&limit={limit}", timeout=120)
         except Exception as e:
             print(f"HF search {kw} failed: {e}", file=sys.stderr)
             continue
         for h in hits:
-            mid = h.get("id", "")
-            if h.get("pipeline_tag") not in (None, "text-generation", "image-text-to-text"):
-                continue
-            if DENY_RE.search(mid) or OTHER_FORMAT_RE.search(mid) or NOT_CHAT_RE.search(mid) or "/" not in mid:
-                continue
-            groups.setdefault(_key(mid), []).append(h)
+            if _chat_hit(h):
+                groups.setdefault(_key(h["id"]), {})[h["id"]] = h.get("downloads") or 0
+    return groups
+
+
+def clusters(repos):
+    """Split a name group into makers, {org: {repo: downloads}}. GGUF builds by quantizers join the most
+    downloaded maker; with no maker in the group they form their own, under the org ""."""
+    makers, quant = {}, {}
+    for r, d in repos.items():
+        org = r.split("/")[0].lower()
+        if _is_gguf(r) and org in QUANTIZERS:
+            quant[r] = d
+        else:
+            makers.setdefault(org, {})[r] = d
+    if makers:
+        makers[max(makers, key=lambda o: sum(makers[o].values()))].update(quant)
+    elif quant:
+        makers[""] = quant
+    return makers
+
+
+def _pick_id(repos):
+    base = [r for r in repos if not _is_gguf(r)]
+    return max(base or repos, key=lambda r: repos[r])
+
+
+def _ggufs(repos):
+    return sorted((r for r in repos if _is_gguf(r)), key=lambda r: -repos[r])
+
+
+def hf_top(groups, known, min_downloads=HF_MIN_DOWNLOADS):
+    """Uncensored models from the Hugging Face top that `known` ({name key: {orgs}}) does not cover yet.
+    A model's id is its original repo when that is in the top too, else its most downloaded GGUF repo."""
     out = []
-    for key, hs in groups.items():
-        if key in known:
-            continue
-        base = [h for h in hs if not h["id"].lower().endswith("gguf")]
-        pick = max(base or hs, key=lambda h: h.get("downloads") or 0)
-        mid = pick["id"]
-        out.append({"id": mid, "prefill": False, "ugi": None, "natint": None, "writing": None, "w10": None,
-                    "params": None, "active": None, "foundation": False,
-                    "thinking": bool(re.search(r"think|r1\b|qwq|reason", mid, re.I)),
-                    "released": "", "score": 0, "unscored": True, "kind": "uncensored",
-                    "downloads": sum(h.get("downloads") or 0 for h in hs)})
+    for key, repos in groups.items():
+        for org, mine in clusters(repos).items():
+            if (org in known.get(key, ())) if org else key in known:
+                continue
+            dl = sum(mine.values())
+            if dl < min_downloads:
+                continue
+            mid = _pick_id(mine)
+            out.append({"id": mid, "prefill": False, "ugi": None, "natint": None, "writing": None, "w10": None,
+                        "params": None, "active": None, "foundation": False,
+                        "thinking": bool(re.search(r"think|r1\b|qwq|reason", mid, re.I)),
+                        "released": "", "score": 0, "unscored": True, "kind": "uncensored", "from_hf": True,
+                        "downloads": dl, "gguf_candidates": _ggufs(mine)})
     out.sort(key=lambda r: -r["downloads"])
     return out
 
 
-def gguf_for(model_id):
-    """A GGUF build for a model id, or the repo itself when the id already is a GGUF repo."""
-    if model_id.lower().endswith("gguf"):
-        files = tree(model_id)
-        return parse_files(model_id, files) if files else None
-    return find_gguf(model_id)
+def add_downloads(records, groups, workers):
+    """Downloads a month for every uncensored candidate, from the keyword groups or a search by name."""
+    def one(r):
+        if r.get("downloads") is not None or r["kind"] != "uncensored":
+            return
+        org = r["id"].split("/")[0].lower()
+        mine = clusters(groups.get(_key(r["id"]), {})).get(org)
+        if mine is None:
+            name = r["id"].split("/", 1)[1]
+            try:
+                hits = net.get_json(f"https://huggingface.co/api/models?search={name}&sort=downloads&limit=100")
+            except Exception:
+                return
+            repos = {h["id"]: h.get("downloads") or 0 for h in hits if _key(h["id"]) == _key(r["id"])}
+            mine = clusters(repos).get(org) or {}
+        r["downloads"] = sum(mine.values()) or None
+        r.setdefault("gguf_candidates", _ggufs(mine))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        list(pool.map(one, records))
+
+
+def gguf_for(rec):
+    """A GGUF build for a candidate: its id when that is a GGUF repo, the GGUF repos people download most,
+    then the usual quantizers by name."""
+    tried = set()
+    for repo in ([rec["id"]] if _is_gguf(rec["id"]) else []) + rec.get("gguf_candidates", [])[:4]:
+        if repo.lower() in tried:
+            continue
+        tried.add(repo.lower())
+        files = tree(repo)
+        got = files and parse_files(repo, files)
+        if got:
+            return got
+    return None if _is_gguf(rec["id"]) else find_gguf(rec["id"])
 
 
 def kind_of(rec):
@@ -241,21 +321,20 @@ def active_from_name(model_id):
 
 
 def guess_params(model_id, g):
-    """Billions of parameters for an unscored model: from its name, else from the Q8_0/Q4_K_M size."""
+    """Billions of parameters for an unscored model: from its name, else from its file sizes."""
     m = re.search(r"(\d+(?:\.\d+)?)B(?![a-z])", model_id.split("/")[-1], re.I)
     if m:
         return float(m.group(1))
     q = g["quants"]
-    if "Q8_0" in q:
+    if "Q8_0" in q:                       # the most predictable size: about 8.5 bits a weight
         return round(q["Q8_0"]["bytes"] / 1.07e9, 1)
-    if "Q4_K_M" in q:
-        return round(q["Q4_K_M"]["bytes"] / 0.61e9, 1)
-    return None
+    got = params_from_sizes({k: v["bytes"] for k, v in q.items()})
+    return round(got, 1) if got else None
 
 
 def build(args):
     recs = load_ugi(args.ugi)
-    on_board = {_key(r["id"]) for r in recs if r.get("id")}
+    on_board_ids = {r["id"] for r in recs if r.get("id")}
     for r in recs:
         r["kind"] = kind_of(r)
     recs = [r for r in recs if r["kind"] and r["params"] <= MAX_PARAMS and not DENY_RE.search(r["id"])]
@@ -263,7 +342,9 @@ def build(args):
     if not args.fresh and os.path.exists(args.out):
         old = json.load(open(args.out, encoding="utf-8"))
         cache = {m["id"]: m for m in old.get("models", []) if m.get("arch")}
-        no_gguf = set(old.get("no_gguf", []))
+        # Repos with no usable GGUF are looked at again when the file parser has learned something new.
+        if old.get("parser") == PARSER:
+            no_gguf = set(old.get("no_gguf", []))
     chosen = select(recs, args.per_bucket)
     have = {r["id"].lower() for r in chosen}
     scored = {r["id"].lower(): r for r in recs}
@@ -279,29 +360,34 @@ def build(args):
                "released": "", "score": 0, "unscored": True}
         rec["kind"] = "uncensored" if UNCENSORED_RE.search(mid) else "original"
         chosen.append(rec)
-    if args.hf_top:
-        known = on_board | {_key(r["id"]) for r in chosen}
-        extra = hf_top(known, args.hf_top)
-        print(f"{len(extra)} more from the Hugging Face top", file=sys.stderr)
+    groups = hf_groups(args.hf_top) if args.hf_top else {}
+    if groups:
+        known = {}
+        for mid in on_board_ids | {r["id"] for r in chosen}:
+            known.setdefault(_key(mid), set()).add(mid.split("/")[0].lower())
+        extra = hf_top(groups, known, args.hf_min)
+        print(f"{len(extra)} more from the Hugging Face top ({len(groups)} names found)", file=sys.stderr)
         chosen += extra
+    add_downloads(chosen, groups, args.workers)
     chosen.sort(key=lambda r: (r["kind"], -r["score"]))
     if args.limit:
         chosen = chosen[:args.limit]
     print(f"{len(chosen)} candidates", file=sys.stderr)
     def one(r):
-        if r["id"] in cache:
-            m = cache[r["id"]]
+        m = cache.get(r["id"])
+        if m and not strays(m["quants"]) and m["arch"].get("arch") != "dflash":
+            files = m.get("files") or {}
             g = {"repo": m["gguf_repo"], "vision": m["vision"],
-                 "quants": {q: {"bytes": b} for q, b in m["quants"].items()}}
+                 "quants": {q: {"bytes": b, "files": files.get(q)} for q, b in m["quants"].items()}}
             return r, g, m["arch"]
         if r["id"] in no_gguf:
             return r, None, "no GGUF (cached)"
-        g = gguf_for(r["id"])
+        g = gguf_for(r)
         if not g:
             return r, None, "no GGUF"
         smallest = min(g["quants"].values(), key=lambda x: x["bytes"])
         try:
-            meta = gguf.read_header(f"https://huggingface.co/{g['repo']}/resolve/main/{smallest['file']}")
+            meta = gguf.read_header(file_url(g["repo"], smallest["file"]))
             arch = gguf.arch_info(meta)
         except Exception as e:
             arch = None
@@ -319,10 +405,10 @@ def build(args):
             if params and params > MAX_PARAMS:
                 print(f"[{i}/{len(chosen)}] too big ({params}B)  {r['id']}", file=sys.stderr)
                 continue
-            if r.get("downloads") and not arch:
+            if r.get("from_hf") and not arch:
                 print(f"[{i}/{len(chosen)}] unreadable header  {r['id']}", file=sys.stderr)
                 continue
-            models.append({
+            entry = {
                 "id": r["id"],
                 "name": re.sub(r"(-i1)?-GGUF$", "", r["id"].split("/", 1)[1], flags=re.I),
                 "author": r["id"].split("/", 1)[0],
@@ -340,23 +426,32 @@ def build(args):
                 "gguf_repo": g["repo"],
                 "quants": {q: g["quants"][q]["bytes"] for q in QUANTS if q in g["quants"]},
                 "arch": arch,
-            })
+            }
+            files = direct_files(g)
+            if files:
+                entry["files"] = {q: files[q] for q in QUANTS if q in files}
+            models.append(entry)
             print(f"[{i}/{len(chosen)}] ok  {r['id']}  ->  {g['repo']}", file=sys.stderr)
     out = {
         "version": 1,
+        "parser": PARSER,
         "updated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
         "source": "UGI Leaderboard (DontPlanToEnd) + Hugging Face",
         "models": models,
         "no_gguf": sorted(skipped),
     }
     os.makedirs(os.path.join(ROOT, "data"), exist_ok=True)
+    # One model per line: small enough to download, and a weekly diff stays readable.
+    head = {k: v for k, v in out.items() if k not in ("models", "no_gguf")}
     with open(args.out, "w", encoding="utf-8", newline="\n") as f:
-        json.dump(out, f, indent=1, ensure_ascii=False)
-        f.write("\n")
+        f.write(json.dumps(head, ensure_ascii=False)[:-1] + ',\n"models": [\n')
+        f.write(",\n".join(json.dumps(m, ensure_ascii=False, separators=(",", ":")) for m in models))
+        f.write('\n],\n"no_gguf": ' + json.dumps(out["no_gguf"], ensure_ascii=False, indent=0) + "\n}\n")
     print(f"wrote {len(models)} models, skipped {len(skipped)}", file=sys.stderr)
 
 
 if __name__ == "__main__":
+    net.RATE_LIMIT_WAITS = 12
     ap = argparse.ArgumentParser()
     ap.add_argument("--ugi", help="local UGI CSV instead of downloading it")
     ap.add_argument("--limit", type=int, default=0)
@@ -364,6 +459,8 @@ if __name__ == "__main__":
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--hf-top", type=int, default=HF_TOP,
                     help="also take this many of the most downloaded models per uncensored keyword on Hugging Face (0: off)")
+    ap.add_argument("--hf-min", type=int, default=HF_MIN_DOWNLOADS,
+                    help="leave out Hugging Face models with fewer downloads a month than this")
     ap.add_argument("--fresh", action="store_true", help="ignore the existing catalog and look everything up again")
     ap.add_argument("--out", default=os.path.join(ROOT, "data", "catalog.json"))
     build(ap.parse_args())

@@ -34,8 +34,8 @@ def fmt_model(m, with_plan=True):
     if m.get("unscored"):
         tags.append("not scored on UGI yet")
     if m.get("downloads"):
-        d = m["downloads"]
-        tags.append("%s downloads/month on HF" % ("%.1fM" % (d / 1e6) if d >= 1e6 else "%dK" % (d // 1000)))
+        tags.append(("#%d on HF, " % m["hf_rank"] if (m.get("hf_rank") or 999) <= catalog.TOP_SHOWN else "") +
+                    "%s downloads/month" % downloads(m["downloads"]))
     if m.get("active_b"):
         tags.append("MoE %gB active" % m["active_b"])
     if m.get("thinking"):
@@ -55,6 +55,10 @@ def fmt_model(m, with_plan=True):
 
 def num(v):
     return "–" if v is None else "%.1f" % v
+
+
+def downloads(d):
+    return "%.1fM" % (d / 1e6) if d >= 1e6 else "%dK" % (d // 1000) if d >= 1000 else str(d)
 
 
 def ctx_label(n):
@@ -140,7 +144,9 @@ def cmd_pick(args):
             ui.dim("    uncensored pick: %+.1f UGI, %+.1f NatInt vs this original" % (
                 best["ugi"] - orig["ugi"], best["natint"] - orig["natint"]))
     ui.info("")
-    ui.info("Install one:  " + ui.bold("uncaged install best") + ui.grey("   (or smart, writer, thinker, vision, fast, trending)"))
+    ui.info("Install one:  " + ui.bold("uncaged install best") +
+            ui.grey("   (or smart, writer, thinker, vision, fast, popular, trending)"))
+    ui.dim("The most downloaded uncensored models on Hugging Face:  uncaged top")
 
 
 def cmd_list(args):
@@ -170,6 +176,28 @@ def cmd_list(args):
                      ("T" if d.get("thinking") else "") + ("V" if d.get("vision") else "")])
     ui.table(["fit", "kind", "model", "B", "UGI", "NatInt", "Write", "quant", "GB", "ctx", ""], rows)
     ui.dim("\n  T = thinks first, V = reads images. Catalog from %s." % cat.get("updated", "?"))
+
+
+def cmd_top(args):
+    m = machine_from(args)
+    cat = catalog.load()
+    rows = catalog.top(cat, m, 0 if args.all else args.top, fits_only=args.fits)
+    if ui.JSON:
+        return emit({"machine": m, "models": rows, "catalog_updated": cat.get("updated")})
+    ui.title("Top uncensored models on Hugging Face  %s" % ui.grey("· by downloads in the last 30 days"))
+    table = []
+    for d in rows:
+        p = d["plan"]
+        v = {"fits": ui.green("fits"), "slow": ui.accent("slow"), "no": ui.red("no")}[p["verdict"] if p else "no"]
+        table.append(["#%d" % d["hf_rank"], d["name"][:50], d["author"][:16], downloads(d["downloads"]),
+                      num(d["ugi"]) if d.get("ugi") is not None else "new",
+                      "%g" % d["params_b"] if d.get("params_b") else "?", v,
+                      p["quant"] if p else "-", "%.1f" % p["size_gb"] if p else "-",
+                      ("T" if d.get("thinking") else "") + ("V" if d.get("vision") else "")])
+    ui.table(["#", "model", "by", "dl/mo", "UGI", "B", "fit", "quant", "GB", ""], table)
+    total = sum(1 for x in cat["models"] if x.get("hf_rank"))
+    ui.dim("\n  %d ranked in all. UGI \"new\" = not scored on the leaderboard yet. T = thinks first, V = reads images." % total)
+    ui.dim("  Install one by name:  uncaged install \"<model>\"   ·   only what fits here: uncaged top --fits")
 
 
 def cmd_fit(args):
@@ -224,12 +252,15 @@ def speed_check(name):
 
 
 def install_direct(mod, quant, name, ctx):
-    """Download the GGUF (and its image projector) with Python, then import it into Ollama."""
+    """Download the GGUF (every shard of a split one, and its image projector) with Python,
+    then import it into Ollama."""
     files = hf.tree(mod["gguf_repo"]) or []
-    weights = next((f for f in files if f.get("type") == "file" and hf.quant_of(f["path"]) == quant), None)
-    if not weights:
+    g = hf.parse_files(mod["gguf_repo"], files) or {"quants": {}}
+    build = g["quants"].get(quant)
+    if not build:
         raise SystemExit("Could not find the %s file in %s." % (quant, mod["gguf_repo"]))
-    wanted = [weights]
+    by_path = {f["path"]: f for f in files if f.get("type") == "file"}
+    wanted = [by_path[p] for p in (build.get("files") or [build["file"]])]
     if mod.get("vision"):
         proj = [f for f in files if "mmproj" in f["path"].lower() and f["path"].endswith(".gguf")
                 and (f.get("size") or 0) > 10_000_000]
@@ -241,7 +272,7 @@ def install_direct(mod, quant, name, ctx):
     for f in wanted:
         fname = os.path.basename(f["path"])
         dest = os.path.join(folder, fname)
-        url = "%s/%s/resolve/main/%s" % (hf.HF, mod["gguf_repo"], f["path"])
+        url = hf.file_url(mod["gguf_repo"], f["path"])
         ui.info("Downloading %s" % ui.grey(fname))
         local[fname] = (dest, ollama.download(url, dest, f.get("size")))
     ollama.import_gguf(name, local, system_prompt(), ctx)
@@ -274,11 +305,20 @@ def cmd_install(args):
         return
     ensure_ollama(may_install=True)
     name = args.name or ollama.MODEL
-    ui.info("Pulling %s" % ui.grey(ref))
-    ok, error = ollama.pull(ref)
+    if catalog.is_direct(mod, p["quant"]):
+        n = len(mod["files"][p["quant"]])
+        ui.info("This build is %s, so uncaged downloads it itself and hands it to Ollama." % (
+            "split into %d files" % n if n > 1 else "not in the usual place for Ollama"))
+        ok, error = False, None
+    else:
+        ui.info("Pulling %s" % ui.grey(ref))
+        ok, error = ollama.pull(ref)
     base = ref
     if ok:
         ollama.create(name, ref, system_prompt(), ctx)
+    elif error is None:
+        install_direct(mod, p["quant"], name, ctx)
+        base = None
     elif ollama.network_blocked(error):
         ui.warn("Ollama blocked the download: your network resolves Hugging Face's CDN to a private or fake IP "
                 "(VPNs and proxies in TUN / fake-IP mode do this). uncaged will download the file itself.")
@@ -469,9 +509,21 @@ def cmd_wizard(args):
         ui.info("  %s %s  %s" % (ui.accent(str(i)), ui.bold(lanes[k]["title"].ljust(14)),
                                  "%s  %s" % (mod["name"], ui.grey("(%s, %.1f GB, %s ctx)" % (
                                      mod["plan"]["quant"], mod["plan"]["size_gb"], ctx_label(mod["plan"]["ctx"]))))))
+    ui.info("  %s %s  %s" % (ui.accent("t"), ui.bold("Top on HF".ljust(14)),
+                             ui.grey("the most downloaded uncensored models that fit here")))
     ui.info("  %s %s  %s" % (ui.accent("p"), ui.bold("Paste my own".ljust(14)), ui.grey("any GGUF repo from Hugging Face")))
     a = ui.ask("\nYour choice [1]:", "1").lower()
-    if a == "p":
+    if a == "t":
+        tops = catalog.top(cat, m, 10, fits_only=True)
+        if not tops:
+            raise SystemExit("None of the most downloaded models fits this computer.")
+        for i, mod in enumerate(tops, 1):
+            ui.info("  %s %s  %s" % (ui.accent(str(i).rjust(2)), mod["name"][:48].ljust(48), ui.grey(
+                "#%d, %s/mo, %s, %.1f GB" % (mod["hf_rank"], downloads(mod["downloads"]),
+                                             mod["plan"]["quant"], mod["plan"]["size_gb"]))))
+        b = ui.ask("\nWhich one [1]:", "1")
+        args.model = tops[int(b) - 1 if b.isdigit() and 1 <= int(b) <= len(tops) else 0]["id"]
+    elif a == "p":
         args.model = ui.ask("Paste a model (org/name-GGUF or an ollama run hf.co/... command):")
     elif a.isdigit() and 1 <= int(a) <= len(keys):
         args.model = keys[int(a) - 1]
@@ -514,6 +566,10 @@ def main(argv=None):
     p.add_argument("--kind", choices=["uncensored", "original"])
     p.add_argument("--all", action="store_true")
     p.add_argument("--top", type=int, default=25)
+    p = add("top", cmd_top, "the most downloaded uncensored models on Hugging Face, and which fit here")
+    p.add_argument("--top", type=int, default=25, help="how many (default 25)")
+    p.add_argument("--fits", action="store_true", help="only models that fit this computer well")
+    p.add_argument("--all", action="store_true", help="every ranked model")
     p = add("fit", cmd_fit, "does this model fit? (catalog id, lane, or any Hugging Face GGUF repo)")
     p.add_argument("model")
     p.add_argument("--quant")

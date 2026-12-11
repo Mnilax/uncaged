@@ -22,7 +22,7 @@ for keyboard input. Never use `--profile` for the real machine; it simulates har
 
 1. `uncaged detect --json`. Show the machine in one short block (OS, CPU, RAM, GPU and VRAM, free disk, budget).
    Use only the numbers in the JSON.
-2. `uncaged pick --json`. Show each lane in one or two lines: `best`, `smart`, `writer`, `thinker`, `vision`, `fast`, `trending`
+2. `uncaged pick --json`. Show each lane in one or two lines: `best`, `smart`, `writer`, `thinker`, `vision`, `fast`, `popular`, `trending`
    (lanes with nothing that fits are missing). For each: name, UGI, NatInt, quant, download size, context.
    Also show `original` (the maker's own version) for comparison if present. Ask which one to install; `best` is the default.
    If the person names their own model or pastes a Hugging Face link, run `uncaged fit "<what they pasted>" --json`
@@ -45,6 +45,8 @@ for keyboard input. Never use `--profile` for the real machine; it simulates har
 
 ## Other commands
 
+- `uncaged top --json [--fits] [--top N]`: the most downloaded uncensored models on Hugging Face (`hf_rank`,
+  `downloads` a month) with `plan` for this computer. Use it when the person asks what is popular.
 - `uncaged list --json [--kind uncensored|original] [--all]`: every model with fits / slow / no.
 - `uncaged compare <A> <B> "<question>"`: two installed models answer the same question.
 - `uncaged me "<fact>"`: a fact every chat starts with (`--show`, `--clear`).

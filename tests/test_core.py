@@ -115,16 +115,38 @@ class Picks(unittest.TestCase):
         self.assertEqual(p["best"]["model"]["name"], "big-smart")
         self.assertEqual(p["fast"]["model"]["name"], "moe")
 
-    def test_trending_lane_is_only_for_new_models(self):
+    def test_popular_and_trending_lanes(self):
         c = dict(self.c, models=self.c["models"] + [
             dict(model("hot-new", 12, 7.0), unscored=True, score=0, ugi=None, natint=None, downloads=5_000_000),
             dict(model("warm-new", 12, 7.0), unscored=True, score=0, ugi=None, natint=None, downloads=900_000),
         ])
         p = catalog.picks(c, hw.detect("rtx3060"))
-        self.assertEqual(p["trending"]["model"]["name"], "hot-new")
-        others = [p[k]["model"]["name"] for k in p if k != "trending"]
+        self.assertEqual(p["popular"]["model"]["name"], "hot-new")
+        # Trending is for discovery: it shows the next new model rather than repeat the popular one.
+        self.assertEqual(p["trending"]["model"]["name"], "warm-new")
+        others = [p[k]["model"]["name"] for k in p if k not in ("popular", "trending")]
         self.assertNotIn("hot-new", others)
         self.assertNotIn("trending", catalog.picks(self.c, hw.detect("rtx3060")))
+
+    def test_popular_lane_takes_scored_models_too(self):
+        models = [dict(m, downloads=(2_000_000 if m["name"] == "mid" else 1000)) for m in self.c["models"]]
+        p = catalog.picks(dict(self.c, models=models), hw.detect("rtx3060"))
+        self.assertEqual(p["popular"]["model"]["name"], "mid")
+        self.assertNotIn("trending", p)
+
+    def test_hf_rank_and_top(self):
+        models = [dict(m, downloads=d) for m, d in zip(self.c["models"], (10, 500, 300, 0, 200, None, 50, 9999))]
+        c = catalog.annotate(dict(self.c, models=models))
+        ranked = {m["name"]: m.get("hf_rank") for m in c["models"]}
+        self.assertEqual(ranked["mid"], 1)
+        self.assertEqual(ranked["small"], 2)
+        self.assertIsNone(ranked["dumb"])          # no downloads
+        self.assertIsNone(ranked["orig"])          # originals are not in the uncensored top
+        top = catalog.top(c, hw.detect("rtx3060"), 3)
+        self.assertEqual([m["name"] for m in top], ["mid", "small", "thinker"])
+        fits = catalog.top(c, hw.detect("laptop-8gb"), 0, fits_only=True)
+        self.assertTrue(all(m["plan"]["verdict"] == "fits" for m in fits))
+        self.assertNotIn("moe", [m["name"] for m in fits])
 
     def test_original_is_separate(self):
         self.assertEqual(catalog.original_for(self.c, hw.detect("rtx3060"))["name"], "orig")
@@ -146,6 +168,71 @@ class HF(unittest.TestCase):
         self.assertTrue(hf.same_model("mradermacher/Foo-7B-i1-GGUF", "Foo-7B"))
         self.assertTrue(hf.same_model("bartowski/org_Foo-7B-GGUF", "Foo-7B"))
         self.assertFalse(hf.same_model("x/Foo-7B-DRAFT-0.5B-GGUF", "Foo-7B"))
+
+    def test_split_and_subfolder_builds(self):
+        f = lambda path, gb: {"type": "file", "path": path, "size": int(gb * 1e9)}
+        files = [
+            {"type": "directory", "path": "UD-Q4_K_XL"},
+            f("M-Q8_0.gguf", 8.0),
+            f("Q4/M-Q4_K_M-00001-of-00002.gguf", 3.0), f("Q4/M-Q4_K_M-00002-of-00002.gguf", 1.5),
+            f("UD-Q4_K_XL/M-UD-Q4_K_XL.gguf", 4.8),
+            f("M-UD-Q3_K_XL.gguf", 3.9),
+            f("M-Q2_K-00001-of-00003.gguf", 1.0), f("M-Q2_K-00002-of-00003.gguf", 1.0),   # a shard is missing
+            f("M-LoRA-Q8_0.gguf", 0.1), f("mmproj-M-F16.gguf", 0.9),
+        ]
+        g = hf.parse_files("x/M-GGUF", files)
+        q = g["quants"]
+        self.assertTrue(g["vision"])
+        self.assertEqual(q["Q8_0"]["file"], "M-Q8_0.gguf")
+        self.assertIsNone(q["Q8_0"]["files"])                     # a plain file: Ollama pulls it by tag
+        self.assertEqual(q["Q4_K_M"]["files"], ["Q4/M-Q4_K_M-00001-of-00002.gguf", "Q4/M-Q4_K_M-00002-of-00002.gguf"])
+        self.assertEqual(q["Q4_K_M"]["bytes"], int(3e9) + int(1.5e9))   # the exact name wins over UD-Q4_K_XL
+        self.assertEqual(q["Q3_K_M"]["files"], ["M-UD-Q3_K_XL.gguf"])  # an alias is installed directly
+        self.assertNotIn("Q2_K", q)
+        self.assertEqual(set(hf.direct_files(g)), {"Q4_K_M", "Q3_K_M"})
+
+    def test_draft_model_does_not_take_a_quant_slot(self):
+        f = lambda path, gb: {"type": "file", "path": path, "size": int(gb * 1e9)}
+        g = hf.parse_files("x/M-GGUF", [f("M-dflash-Q8_0.gguf", 0.4), f("M-Q8_1.gguf", 0.4),
+                                        f("M-Q4_K_M.gguf", 16.6), f("M-Q3_K_M.gguf", 13.6),
+                                        f("tiny/M-Q8_0.gguf", 0.4)])
+        self.assertEqual(set(g["quants"]), {"Q4_K_M", "Q3_K_M"})   # a 0.4 GB "Q8_0" next to 16 GB Q4 is a helper
+        self.assertAlmostEqual(hf.params_from_sizes({q: v["bytes"] for q, v in g["quants"].items()}), 27, delta=1.5)
+
+    def test_direct_build_needs_room_for_two_copies(self):
+        m = model("split", 12, 7.0, files={"Q4_K_M": ["a-00001-of-00002.gguf", "a-00002-of-00002.gguf"]})
+        mach = dict(hw.detect("rtx3060"), free_disk_gb=15)
+        p = catalog.plan(m, mach)
+        self.assertNotEqual(p["quant"], "Q4_K_M")                 # 2 x 7 GB + 5 GB does not fit in 15 GB
+        self.assertTrue(catalog.is_direct(m, "Q4_K_M"))
+        self.assertFalse(catalog.is_direct(m, "Q3_K_M"))
+
+
+class Builder(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("build_catalog", os.path.join(ROOT, "scripts", "build_catalog.py"))
+        cls.b = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.b)
+
+    def test_same_name_from_two_makers_stays_two_models(self):
+        repos = {"AtomicChat/Foo-Uncensored-GGUF": 14_000_000, "someone/Foo-Uncensored": 3000,
+                 "mradermacher/Foo-Uncensored-GGUF": 2000}
+        c = self.b.clusters(repos)
+        self.assertEqual(set(c), {"atomicchat", "someone"})
+        self.assertIn("mradermacher/Foo-Uncensored-GGUF", c["atomicchat"])    # joins the most downloaded maker
+        top = self.b.hf_top({"foo-uncensored": repos}, {"foo-uncensored": {"someone"}})
+        self.assertEqual([r["id"] for r in top], ["AtomicChat/Foo-Uncensored-GGUF"])
+        self.assertEqual(top[0]["downloads"], 14_002_000)
+        self.assertEqual(top[0]["gguf_candidates"][0], "AtomicChat/Foo-Uncensored-GGUF")
+
+    def test_quantizer_only_group_is_skipped_when_known(self):
+        repos = {"mradermacher/Bar-abliterated-GGUF": 5000, "bartowski/Bar-abliterated-GGUF": 4000}
+        self.assertEqual(self.b.hf_top({"bar-abliterated": repos}, {"bar-abliterated": {"orig"}}), [])
+        top = self.b.hf_top({"bar-abliterated": repos}, {})
+        self.assertEqual(top[0]["id"], "mradermacher/Bar-abliterated-GGUF")
+        self.assertEqual(self.b.hf_top({"bar-abliterated": repos}, {}, min_downloads=10_000), [])
 
 
 class Judge(unittest.TestCase):
@@ -230,6 +317,19 @@ class Consent(unittest.TestCase):
 
 
 class Network(unittest.TestCase):
+    def test_rate_limit_wait(self):
+        from email.message import Message
+        from uncaged import net
+        def err(**h):
+            m = Message()
+            for k, v in h.items():
+                m[k.replace("_", "-")] = v
+            return urllib.error.HTTPError("u", 429, "Too Many Requests", m, None)
+        self.assertEqual(net._wait_for(err(Retry_After="7")), 7)
+        self.assertEqual(net._wait_for(err(RateLimit='"api";r=0;t=42')), 42)
+        self.assertEqual(net._wait_for(err(Retry_After="9999")), 300)
+        self.assertEqual(net._wait_for(err()), 30)
+
     def test_fake_ip_block_is_recognised(self):
         from uncaged import ollama
         err = ('max retries exceeded: Get "https://us.aws.cdn.hf.co/x": redirect target not allowed: '

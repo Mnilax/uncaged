@@ -12,7 +12,7 @@ import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import __version__, catalog, ollama, paths, ui
+from . import __version__, catalog, hw, ollama, paths, ui
 
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "index.html")
 
@@ -70,6 +70,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, f.read(), "text/html; charset=utf-8")
         if self.path == "/api/info":
             return self._send(200, self._info())
+        if self.path == "/api/top":
+            return self._send(200, self._top())
         return self._send(404, {"error": "not found"})
 
     def do_POST(self):
@@ -106,11 +108,35 @@ class Handler(BaseHTTPRequestHandler):
                     cid = found and found["id"]
                 found = cid and catalog.find(cat, cid)
                 if found:
-                    meta[m] = {k: found.get(k) for k in ("name", "kind", "ugi", "natint", "writing", "thinking", "vision")}
+                    meta[m] = {k: found.get(k) for k in ("name", "kind", "ugi", "natint", "writing", "thinking", "vision",
+                                                         "hf_rank", "downloads")}
         except SystemExit:
             pass
         return {"version": __version__, "models": models, "default": default, "meta": meta,
                 "system": st.get("system", DEFAULT_SYSTEM) + me_text()}
+
+    _machine = None
+
+    def _top(self):
+        """The Hugging Face top 100 with what each model needs on this computer."""
+        try:
+            cat = catalog.load()
+        except SystemExit as e:
+            return {"error": str(e), "models": []}
+        if Handler._machine is None:
+            Handler._machine = hw.detect()
+        installed = {info.get("id") for info in paths.load_state().get("models", {}).values()}
+        keep = ("id", "name", "author", "hf_rank", "downloads", "ugi", "natint", "params_b", "active_b",
+                "thinking", "vision")
+        rows = []
+        for m in catalog.top(cat, Handler._machine, 100):
+            row = {k: m.get(k) for k in keep}
+            p = m["plan"]
+            row.update(verdict=p["verdict"] if p else "no", quant=p and p["quant"], size_gb=p and p["size_gb"],
+                       installed=m["id"] in installed)
+            rows.append(row)
+        return {"models": rows, "ranked": sum(1 for m in cat["models"] if m.get("hf_rank")),
+                "updated": cat.get("updated"), "budget_gb": Handler._machine.get("budget_gb")}
 
     def _chat(self):
         try:

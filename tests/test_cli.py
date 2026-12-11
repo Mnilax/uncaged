@@ -80,6 +80,16 @@ class CLI(unittest.TestCase):
         data = json.loads(out)
         self.assertIn("best", data["lanes"])
 
+    def test_top_json(self):
+        code, out = run("top", "--profile", "rtx3060", "--json", "--top", "10")
+        self.assertEqual(code, 0)
+        rows = json.loads(out)["models"]
+        self.assertEqual(len(rows), 10)
+        self.assertEqual([r["hf_rank"] for r in rows], list(range(1, 11)))
+        self.assertTrue(all(r["kind"] == "uncensored" and r["downloads"] for r in rows))
+        code, out = run("top", "--profile", "rtx3060", "--json", "--fits")
+        self.assertTrue(all(r["plan"]["verdict"] == "fits" for r in json.loads(out)["models"]))
+
     def test_install_test_remove(self):
         code, out = run("install", "fast", "--profile", "rtx4090", "--yes", "--json")
         self.assertEqual(code, 0)
