@@ -117,6 +117,7 @@ EXTRA = [
     "huihui-ai/Huihui-gpt-oss-20b-BF16-abliterated",
     "dphn/Dolphin-Mistral-24B-Venice-Edition",
     "dphn/Dolphin3.0-Llama3.1-8B",
+    "Qwen/Qwen4-35B-A3B",
 ]
 OFFICIAL = {"deepseek-ai", "qwen", "google", "meta-llama", "mistralai", "microsoft", "openai", "nvidia",
             "zai-org", "ibm-granite", "allenai"}
