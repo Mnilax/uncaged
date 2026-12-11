@@ -297,15 +297,6 @@ Scores from the [UGI Leaderboard](https://huggingface.co/spaces/DontPlanToEnd/UG
 GGUF builds by their quantizers on Hugging Face (mradermacher, bartowski, unsloth and others). Models run on
 [Ollama](https://ollama.com).
 
-## Star history
-
-<a href="https://star-history.com/#Mnilax/uncaged&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Mnilax/uncaged&type=Date&theme=dark">
-    <img alt="Star history of Mnilax/uncaged" src="https://api.star-history.com/svg?repos=Mnilax/uncaged&type=Date" width="100%">
-  </picture>
-</a>
-
 ## License
 
 MIT
