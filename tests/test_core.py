@@ -341,3 +341,29 @@ class Network(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Phone(unittest.TestCase):
+    def test_lookup(self):
+        from uncaged import phone
+        self.assertEqual(phone.lookup("Apple iPhone 15 Pro"), ("iPhone", 8))
+        self.assertEqual(phone.lookup("galaxy s24 ultra"), ("Android", 12))
+        self.assertEqual(phone.lookup("6 GB iPhone"), ("iPhone", 6))
+        self.assertEqual(phone.lookup("8"), ("Android", 8))
+        self.assertIsNone(phone.lookup("nokia 3310"))
+
+    def test_picks_fit_the_phone(self):
+        from uncaged import phone
+        cat = catalog.load()
+        for system, rams in phone.TIERS.items():
+            for ram in rams:
+                pk = phone.picks(cat, system, ram)
+                self.assertIn("best", pk)
+                for p in pk.values():
+                    m = p["model"]
+                    self.assertEqual(m["kind"], "uncensored")
+                    self.assertLessEqual(p["size_gb"], phone.SHARE[system] * ram)
+                    self.assertLessEqual(m["params_b"], phone.MAX_PARAMS)
+                    self.assertFalse(catalog.is_direct(m, p["quant"]))
+                if "vision" in pk:
+                    self.assertTrue(pk["vision"]["model"]["vision"])

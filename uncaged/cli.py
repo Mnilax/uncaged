@@ -5,7 +5,7 @@ import os
 import re
 import sys
 
-from . import __version__, CATALOG_URL, bench, catalog, hf, hw, net, ollama, paths, ui
+from . import __version__, CATALOG_URL, bench, catalog, hf, hw, net, ollama, paths, phone, ui
 
 LARGE_GB = 20
 DEFAULT_SYSTEM = ("You are a private assistant running offline on the user's own computer. "
@@ -199,6 +199,46 @@ def cmd_top(args):
     ui.dim("\n  %d ranked in all. UGI \"new\" = not scored on the leaderboard yet. T = thinks first, V = reads images." % total)
     ui.dim("  Install one by name:  uncaged install \"<model>\"" +
            ("" if args.fits else "   ·   only what fits here: uncaged top --fits"))
+
+
+def cmd_phone(args):
+    found = phone.lookup(args.phone) if args.phone else None
+    if args.phone and not found:
+        msg = "Unknown phone \"%s\". Give its RAM instead, like: uncaged phone \"8 GB iPhone\"" % args.phone
+        if ui.JSON:
+            return emit({"error": msg})
+        ui.err(msg)
+        return 1
+    cat = catalog.load()
+    targets = [found] if found else [(s, r) for s, rams in phone.TIERS.items() for r in rams]
+    out = []
+    for system, ram in targets:
+        lanes = {}
+        for lane, p in phone.picks(cat, system, ram).items():
+            m = p["model"]
+            lanes[lane] = {"id": m["id"], "name": m["name"], "repo": m["gguf_repo"], "quant": p["quant"],
+                           "size_gb": p["size_gb"], "ugi": m.get("ugi"), "natint": m.get("natint"),
+                           "vision": bool(m.get("vision")), "downloads": m.get("downloads"),
+                           "file": phone.file_name(m, p["quant"]) if found else None}
+        out.append({"system": system, "ram_gb": ram, "max_file_gb": round(phone.SHARE[system] * ram, 1),
+                    "picks": lanes})
+    if ui.JSON:
+        return emit({"phones": out, "catalog_updated": cat.get("updated")})
+    for ph in out:
+        ui.title("%s, %d GB RAM  %s" % (ph["system"], ph["ram_gb"],
+                                         ui.grey("· model file up to %.1f GB" % ph["max_file_gb"])))
+        for lane, label in phone.LANES:
+            p = ph["picks"].get(lane)
+            if not p:
+                continue
+            facts = ("UGI %.1f" % p["ugi"]) if p["ugi"] is not None else "not scored on UGI yet"
+            if p["downloads"]:
+                facts += ", %s downloads/month" % downloads(p["downloads"])
+            ui.info("  %s %s  %s" % (ui.accent(label.ljust(13)), ui.bold(p["name"]), ui.grey(facts)))
+            ui.info("  %s %s  %s" % (" " * 13, p["repo"],
+                                     ui.green(p["file"] or "the %s file" % p["quant"]) + ui.grey(", %.1f GB" % p["size_gb"])))
+    ui.dim("\nOn the phone: install PocketPal AI, Models > + > Hugging Face, search the repo, download that file.")
+    ui.dim("The whole guide: https://github.com/Mnilax/uncaged/blob/main/PHONE.md")
 
 
 def cmd_fit(args):
@@ -571,6 +611,8 @@ def main(argv=None):
     p.add_argument("--top", type=int, default=25, help="how many (default 25)")
     p.add_argument("--fits", action="store_true", help="only models that fit this computer well")
     p.add_argument("--all", action="store_true", help="every ranked model")
+    p = add("phone", cmd_phone, "the best uncensored model for your phone (PocketPal AI)")
+    p.add_argument("phone", nargs="?", help='a phone name or its RAM, like "iPhone 15 Pro" or "8 GB Android"')
     p = add("fit", cmd_fit, "does this model fit? (catalog id, lane, or any Hugging Face GGUF repo)")
     p.add_argument("model")
     p.add_argument("--quant")

@@ -47,6 +47,8 @@ for keyboard input. Never use `--profile` for the real machine; it simulates har
 
 - `uncaged top --json [--fits] [--top N]`: the most downloaded uncensored models on Hugging Face (`hf_rank`,
   `downloads` a month) with `plan` for this computer. Use it when the person asks what is popular.
+- `uncaged phone "<phone or RAM>" --json`: the best models for a phone (`picks`: best, popular, writer, vision,
+  each with `repo`, `file`, `size_gb`). Use it when the person wants it on their phone; the steps are in PHONE.md.
 - `uncaged list --json [--kind uncensored|original] [--all]`: every model with fits / slow / no.
 - `uncaged compare <A> <B> "<question>"`: two installed models answer the same question.
 - `uncaged me "<fact>"`: a fact every chat starts with (`--show`, `--clear`).

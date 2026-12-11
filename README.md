@@ -23,6 +23,7 @@
   <a href="#eight-lanes-not-one-pick">Eight lanes</a> ·
   <a href="#the-hugging-face-top">Hugging Face top</a> ·
   <a href="#the-browser-chat">Browser chat</a> ·
+  <a href="PHONE.md">On your phone</a> ·
   <a href="#commands">Commands</a> ·
   <a href="#faq">FAQ</a>
 </p>
@@ -80,6 +81,9 @@ it gets one with the official [uv](https://docs.astral.sh/uv/) installer. Prefer
 git clone https://github.com/Mnilax/uncaged.git && cd uncaged && python3 uncaged.py
 ```
 
+**On a phone?** No computer needed: [PHONE.md](PHONE.md) has the best uncensored models for every iPhone and
+Android by RAM, with the exact file and 4 steps in the free PocketPal AI app.
+
 **Or let your coding agent do it.** Open the repo in Claude Code, Codex or Gemini CLI and say *"set it up"*.
 The agent follows [AGENTS.md](AGENTS.md).
 
@@ -110,7 +114,7 @@ then discovering Ollama gave it a 4K memory. uncaged does all of that, and goes 
 | Context | 8K to 128K, sized to what is left after the model loads | 8K to 64K | [4K default](https://docs.ollama.com/context-length) under 24 GB VRAM |
 | Chat UI | **Private browser chat**: side-by-side compare, images, thinking, personas, export, the HF top | Terminal or the Ollama app | Terminal or the Ollama app |
 | Refusal check | `uncaged test`: 20 questions, answered / lectured / dodged / refused | `uai test`: 20 questions, answered or not | – |
-| Phones | Not yet: computers only | Yes, a guide for PocketPal AI | – |
+| Phones | [PHONE.md](PHONE.md): 4 picks per RAM size (best, most popular, writer, vision) with exact files, for PocketPal AI | One pick per RAM size, for PocketPal AI | – |
 | License | MIT | MIT | MIT |
 
 ## Eight lanes, not one pick
@@ -223,6 +227,7 @@ your model.
 | `uncaged pick` | The best model in every lane for this computer, plus the best original for comparison. |
 | `uncaged top` | The most downloaded uncensored models on Hugging Face, with fits / slow / no for this computer. `--fits`, `--top 50`, `--all`. |
 | `uncaged list` | Every model that fits, ranked, with scores, quant, size and context. `--all`, `--kind original`. |
+| `uncaged phone ["<phone or RAM>"]` | The best uncensored models for a phone, with the exact file for PocketPal AI: `uncaged phone "iPhone 15 Pro"`. See [PHONE.md](PHONE.md). |
 | `uncaged fit "<model>"` | Does it fit? Takes a lane, a catalog name, `org/repo-GGUF` or an `ollama run hf.co/...` command. |
 | `uncaged install [lane or model]` | Downloads it, creates the `uncaged` model in Ollama with the right context, measures the speed. |
 | `uncaged ui` | Opens the browser chat. |

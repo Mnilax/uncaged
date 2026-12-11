@@ -18,12 +18,13 @@ jobs:
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
       - run: python scripts/readme_table.py
+      - run: python scripts/phone_table.py
       - run: python -m unittest discover -s tests
       - name: Commit if changed
         run: |
           git config user.name "uncaged-bot"
           git config user.email "uncaged-bot@users.noreply.github.com"
-          git add data/catalog.json README.md
+          git add data/catalog.json README.md PHONE.md
           if ! git diff --cached --quiet; then
             git commit -m "Weekly catalog refresh"
             git push
