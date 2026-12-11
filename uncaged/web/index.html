@@ -487,6 +487,7 @@ $("topBtn").onclick = openTop;
 $("closeTop").onclick = () => $("topDrawer").classList.remove("open");
 $("topFits").onclick = () => { topFitsOnly = true; renderTop(); };
 $("topAll").onclick = () => { topFitsOnly = false; renderTop(); };
+if (location.hash === "#top" || location.hash === "#top-all"){ topFitsOnly = location.hash === "#top"; openTop(); }
 $("attachBtn").onclick = () => $("file").click();
 $("file").onchange = async e => {
   for (const f of e.target.files){

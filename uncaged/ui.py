@@ -6,7 +6,7 @@ import time
 JSON = False          # set by the CLI: no colors, no questions, nothing but JSON on stdout
 YES = False           # --yes: answer yes to every question (big downloads still ask)
 
-_COLOR = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+_COLOR = (sys.stdout.isatty() or bool(os.environ.get("FORCE_COLOR"))) and not os.environ.get("NO_COLOR")
 if _COLOR and sys.platform == "win32":
     os.system("")     # enables ANSI escapes in the Windows console
 

@@ -2,15 +2,42 @@
 
 <p align="center">
   <b>The strongest uncensored AI your computer can run. Local, private, one command.</b><br>
-  It reads your hardware, picks the best open model for what you want to do, installs it with Ollama,<br>
-  and opens a private chat in your browser. No account, no API key, no logs.
+  uncaged reads your hardware, ranks about 2,000 uncensored open models by how freely they answer, how much they know
+  and how many people actually run them, installs the best fit with Ollama and opens a private chat in your browser.
+  No account, no API key, no logs.
 </p>
 
 <p align="center">
-  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-111111?style=flat-square">
+  <a href="https://github.com/Mnilax/uncaged/actions/workflows/ci.yml"><img alt="Tests" src="https://img.shields.io/github/actions/workflow/status/Mnilax/uncaged/ci.yml?branch=main&style=flat-square&label=tests&color=111111"></a>
+  <a href="data/catalog.json"><img alt="Models in the catalog" src="https://img.shields.io/badge/models-1958-ff7a1a?style=flat-square"></a>
+  <a href="#the-catalog"><img alt="Catalog refreshed every Monday" src="https://img.shields.io/badge/catalog-weekly-111111?style=flat-square"></a>
   <img alt="Windows, macOS, Linux" src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-111111?style=flat-square">
   <img alt="Python 3.9+, no dependencies" src="https://img.shields.io/badge/python-3.9%2B%2C%20zero%20deps-111111?style=flat-square">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-111111?style=flat-square"></a>
+  <a href="https://github.com/Mnilax/uncaged/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/Mnilax/uncaged?style=flat-square&color=111111"></a>
 </p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#eight-lanes-not-one-pick">Eight lanes</a> ·
+  <a href="#the-hugging-face-top">Hugging Face top</a> ·
+  <a href="#the-browser-chat">Browser chat</a> ·
+  <a href="#commands">Commands</a> ·
+  <a href="#faq">FAQ</a>
+</p>
+
+<p align="center">
+  <img alt="uncaged pick on a real RTX 5070 Ti: the best model in every lane, then uncaged top --fits: the most downloaded uncensored models on Hugging Face that run on this computer" src="assets/demo.gif" width="100%">
+</p>
+<p align="center"><sub>Real output on an RTX 5070 Ti 16 GB (3.4 GB already taken by open apps), Windows 11. Nothing edited.</sub></p>
+
+**Measured, not promised.** On that machine the uncensored `Qwen3-4B-Thinking-2507-MPOA` answered 20 of 20 in
+`uncaged test`; stock `Qwen3-4B` answered 16 and dodged 4. Every size, context and speed uncaged prints comes from your
+hardware and the model's own GGUF header, not from a guess.
+
+<details>
+<summary>The wizard, as text</summary>
 
 <!-- SAMPLE:START -->
 ```
@@ -29,6 +56,8 @@ $ uncaged
   p Paste my own   any GGUF repo from Hugging Face
 ```
 <!-- SAMPLE:END -->
+
+</details>
 
 ## Install
 
@@ -54,23 +83,35 @@ git clone https://github.com/Mnilax/uncaged.git && cd uncaged && python3 uncaged
 **Or let your coding agent do it.** Open the repo in Claude Code, Codex or Gemini CLI and say *"set it up"*.
 The agent follows [AGENTS.md](AGENTS.md).
 
+## How it works
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/flow-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/flow-light.svg">
+    <img alt="1. uncaged reads your GPU, the VRAM already in use, RAM and free disk. 2. It ranks about 2,000 uncensored models by UGI freedom, NatInt smarts and Hugging Face downloads, with the KV cache read from each GGUF header. 3. It installs the best fit with Ollama: the best quant, the longest context left, and a real speed test. 4. You chat offline in the browser, the terminal or any OpenAI-style app." src="assets/flow-light.svg" width="100%">
+  </picture>
+</p>
+
 ## Why uncaged
 
 Mainstream assistants refuse or lecture on plenty of legal, harmless questions, and every chat goes to someone's
-server. Running an uncensored model yourself means comparing hundreds of fine-tunes and quants against your VRAM, then
-discovering Ollama gave it a 4K memory. uncaged does all of that, and goes further:
+server. Running an uncensored model yourself means comparing thousands of fine-tunes and quants against your VRAM,
+then discovering Ollama gave it a 4K memory. uncaged does all of that, and goes further:
 
-| | uncaged | Ollama alone |
-|---|---|---|
-| Picks a model for your hardware | Yes, per goal: best, smartest, writer, reasoning, vision, fastest | You choose |
-| Ranks by freedom **and** intelligence | Yes, [UGI Leaderboard](https://huggingface.co/spaces/DontPlanToEnd/UGI-Leaderboard) UGI, NatInt and Writing | No |
-| Memory math | Exact KV cache from the model's GGUF header, aware of sliding-window and hybrid attention | – |
-| Quant choice | The best quality that fits with a long context (Q2_K up to Q8_0) | You choose |
-| Context | 8K to 128K, sized to what's left after the model loads | 4K default on most GPUs |
-| Chat UI | Private browser chat: side-by-side compare, images, thinking, personas, export | Terminal or the Ollama app |
-| Refusal check | `uncaged test`: 20 questions, answered / lectured / dodged / refused | – |
-| Knows what people run | The Hugging Face top of uncensored models, ranked by downloads, with what fits you: `uncaged top` | – |
-| Any model | Paste any Hugging Face GGUF repo and it checks the fit, split GGUFs included | Manual |
+| | uncaged | [all-uncensored-ai](https://github.com/51bodila/all-uncensored-ai) | [Ollama](https://github.com/ollama/ollama) alone |
+|---|---|---|---|
+| Models it knows | **~2,000**: every uncensored model on the UGI Leaderboard plus every one with 1,000+ downloads a month on Hugging Face, refreshed weekly | Hundreds of ranked models | You find them |
+| Picks for your hardware | **8 lanes**: best, smartest, writer, thinker, vision, fastest, most popular, trending | The best uncensored and the best original | You choose |
+| Ranks by freedom **and** intelligence | UGI, NatInt and Writing from the [UGI Leaderboard](https://huggingface.co/spaces/DontPlanToEnd/UGI-Leaderboard) | UGI and NatInt | No |
+| Knows what people run | `uncaged top`: every model ranked by Hugging Face downloads, with what fits you | A hand-picked "new this month" table | No |
+| Split and subfolder GGUFs (most new 30B+ builds) | Installed like any other model | Run them with llama.cpp yourself | Not by tag |
+| Memory math | KV cache from the GGUF header, sliding-window and hybrid attention included | KV cache from the GGUF header | – |
+| Context | 8K to 128K, sized to what is left after the model loads | 8K to 64K | [4K default](https://docs.ollama.com/context-length) under 24 GB VRAM |
+| Chat UI | **Private browser chat**: side-by-side compare, images, thinking, personas, export, the HF top | Terminal or the Ollama app | Terminal or the Ollama app |
+| Refusal check | `uncaged test`: 20 questions, answered / lectured / dodged / refused | `uai test`: 20 questions, answered or not | – |
+| Phones | Not yet: computers only | Yes, a guide for PocketPal AI | – |
+| License | MIT | MIT | MIT |
 
 ## Eight lanes, not one pick
 
@@ -96,6 +137,17 @@ uncaged ranks every uncensored model in its catalog by Hugging Face downloads ov
 model counted together (the original plus its GGUF quants). `uncaged top` shows the list with what each one needs on
 your computer; `uncaged top --fits` keeps only what runs well. In the browser chat, **★ Top on HF** opens the same list
 with a one-click install command, and the wizard has a **Top on HF** choice.
+
+<table>
+  <tr>
+    <td width="50%"><img alt="The Top on HF drawer in the browser chat: #1 to #10 with downloads a month and fits, slow or too big for this computer" src="assets/web-top.jpg"></td>
+    <td width="50%"><img alt="uncaged top --fits: the most downloaded uncensored models that run well on an RTX 5070 Ti" src="assets/demo-top.png"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>★ Top on HF</b> in the browser chat</sub></td>
+    <td align="center"><sub><code>uncaged top --fits</code> in the terminal</sub></td>
+  </tr>
+</table>
 
 <!-- TOP:START -->
 <!-- Generated by scripts/readme_table.py from data/catalog.json (2026-12-11T15:56Z), 1842 models ranked. -->
@@ -244,6 +296,15 @@ uncaged shows the original next to it.
 Scores from the [UGI Leaderboard](https://huggingface.co/spaces/DontPlanToEnd/UGI-Leaderboard) by DontPlanToEnd.
 GGUF builds by their quantizers on Hugging Face (mradermacher, bartowski, unsloth and others). Models run on
 [Ollama](https://ollama.com).
+
+## Star history
+
+<a href="https://star-history.com/#Mnilax/uncaged&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Mnilax/uncaged&type=Date&theme=dark">
+    <img alt="Star history of Mnilax/uncaged" src="https://api.star-history.com/svg?repos=Mnilax/uncaged&type=Date" width="100%">
+  </picture>
+</a>
 
 ## License
 

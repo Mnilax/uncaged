@@ -197,7 +197,8 @@ def cmd_top(args):
     ui.table(["#", "model", "by", "dl/mo", "UGI", "B", "fit", "quant", "GB", ""], table)
     total = sum(1 for x in cat["models"] if x.get("hf_rank"))
     ui.dim("\n  %d ranked in all. UGI \"new\" = not scored on the leaderboard yet. T = thinks first, V = reads images." % total)
-    ui.dim("  Install one by name:  uncaged install \"<model>\"   ·   only what fits here: uncaged top --fits")
+    ui.dim("  Install one by name:  uncaged install \"<model>\"" +
+           ("" if args.fits else "   ·   only what fits here: uncaged top --fits"))
 
 
 def cmd_fit(args):

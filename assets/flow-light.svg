@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="380" viewBox="0 0 1600 380" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif">
+<rect width="1600" height="380" rx="18" fill="#ffffff"/>
+<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#ff7a1a"/></marker></defs>
+<rect x="40.0" y="40" width="340" height="205" rx="16" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+<circle cx="84.0" cy="88" r="20" fill="#ff7a1a"/><text x="84.0" y="95" text-anchor="middle" font-size="20" font-weight="700" fill="#111">1</text>
+<text x="116.0" y="96" font-size="24" font-weight="700" fill="#1f2328">Reads your machine</text>
+<text x="70.0" y="152" font-size="19" fill="#59636e"><tspan fill="#ff7a1a">›</tspan> GPU and the VRAM already in use</text>
+<text x="70.0" y="188" font-size="19" fill="#59636e"><tspan fill="#ff7a1a">›</tspan> RAM, free disk, Apple Silicon</text>
+<line x1="388.0" y1="142.5" x2="425.3333333333333" y2="142.5" stroke="#ff7a1a" stroke-width="3" marker-end="url(#a)"/>
+<rect x="433.3333333333333" y="40" width="340" height="205" rx="16" fill="#f6f8fa" stroke="#ff7a1a" stroke-width="2"/>
+<circle cx="477.3333333333333" cy="88" r="20" fill="#ff7a1a"/><text x="477.3333333333333" y="95" text-anchor="middle" font-size="20" font-weight="700" fill="#111">2</text>
+<text x="509.3333333333333" y="96" font-size="24" font-weight="700" fill="#1f2328">Ranks ~2,000 models</text>
+<text x="463.3333333333333" y="152" font-size="19" fill="#59636e"><tspan fill="#ff7a1a">›</tspan> UGI freedom + NatInt smarts</text>
+<text x="463.3333333333333" y="188" font-size="19" fill="#59636e"><tspan fill="#ff7a1a">›</tspan> Hugging Face downloads</text>
+<text x="463.3333333333333" y="224" font-size="19" fill="#59636e"><tspan fill="#ff7a1a">›</tspan> KV cache from the GGUF header</text>
+<line x1="781.3333333333333" y1="142.5" x2="818.6666666666666" y2="142.5" stroke="#ff7a1a" stroke-width="3" marker-end="url(#a)"/>
+<rect x="826.6666666666666" y="40" width="340" height="205" rx="16" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+<circle cx="870.6666666666666" cy="88" r="20" fill="#ff7a1a"/><text x="870.6666666666666" y="95" text-anchor="middle" font-size="20" font-weight="700" fill="#111">3</text>
+<text x="902.6666666666666" y="96" font-size="24" font-weight="700" fill="#1f2328">Installs the best fit</text>
+<text x="856.6666666666666" y="152" font-size="19" fill="#59636e"><tspan fill="#ff7a1a">›</tspan> Ollama, the best quant that fits</text>
+<text x="856.6666666666666" y="188" font-size="19" fill="#59636e"><tspan fill="#ff7a1a">›</tspan> the longest context left</text>
+<text x="856.6666666666666" y="224" font-size="19" fill="#59636e"><tspan fill="#ff7a1a">›</tspan> a real speed test</text>
+<line x1="1174.6666666666665" y1="142.5" x2="1211.9999999999998" y2="142.5" stroke="#ff7a1a" stroke-width="3" marker-end="url(#a)"/>
+<rect x="1220.0" y="40" width="340" height="205" rx="16" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+<circle cx="1264.0" cy="88" r="20" fill="#ff7a1a"/><text x="1264.0" y="95" text-anchor="middle" font-size="20" font-weight="700" fill="#111">4</text>
+<text x="1296.0" y="96" font-size="24" font-weight="700" fill="#1f2328">You chat, offline</text>
+<text x="1250.0" y="152" font-size="19" fill="#59636e"><tspan fill="#ff7a1a">›</tspan> private browser chat</text>
+<text x="1250.0" y="188" font-size="19" fill="#59636e"><tspan fill="#ff7a1a">›</tspan> terminal or any OpenAI-style app</text>
+<text x="1250.0" y="224" font-size="19" fill="#59636e"><tspan fill="#ff7a1a">›</tspan> uncaged test: 20 refusal checks</text>
+<text x="800.0" y="305" text-anchor="middle" font-size="20" fill="#59636e">One pick per goal, every one sized to your hardware:</text>
+<text x="800.0" y="343" text-anchor="middle" font-size="22" font-weight="600" font-family="ui-monospace,Consolas,Menlo,monospace" fill="#ff7a1a">best · smartest · writer · thinker · vision · fastest · most popular · trending</text>
+</svg>
