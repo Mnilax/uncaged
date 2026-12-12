@@ -1,6 +1,8 @@
 """Where uncaged keeps its files."""
 import json
 import os
+import tempfile
+from contextlib import contextmanager
 
 PKG = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(PKG)
@@ -32,8 +34,35 @@ def load_state():
         return {}
 
 
+def atomic_json(dest, value):
+    f = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=os.path.dirname(dest), delete=False)
+    try:
+        with f:
+            json.dump(value, f, ensure_ascii=False, allow_nan=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(f.name, dest)
+    finally:
+        if os.path.exists(f.name):
+            os.unlink(f.name)
+
+
 def save_state(state):
-    tmp = state_file() + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(state, f, indent=1)
-    os.replace(tmp, state_file())
+    atomic_json(state_file(), state)
+
+
+@contextmanager
+def editing():
+    """Serialize install/remove/rebuild across CLI processes. The OS releases locks on exit."""
+    with open(os.path.join(home(), "state.lock"), "a+b") as f:
+        f.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise RuntimeError("Another uncaged operation is in progress. Try again when it finishes.") from exc
+        yield

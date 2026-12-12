@@ -29,10 +29,16 @@ def lookup(text):
     """(system, RAM in GB) from a phone name or a RAM size like "8" or "8 GB android"; None if unknown."""
     t = re.sub(r"\s+", " ", text.lower().replace("+", " plus")).strip()
     t = re.sub(r"\b(apple|samsung|google)\b ?", "", t).strip()
+    explicit = re.search(r"(?:^| )(\d{1,2}) *gb(?: ram)?(?:$| )", t)
+    if explicit:
+        ram = int(explicit.group(1))
+        if 2 <= ram <= 32:
+            return ("iPhone" if "iphone" in t or "ios" in t else "Android"), ram
+        return None
     for name in sorted(PHONES, key=len, reverse=True):
         if t == name or t.startswith(name + " "):
             return PHONES[name]
-    m = re.fullmatch(r"(?:(?:iphone|ios|android) )?(\d{1,2}) ?(?:gb)?(?: ram)?(?: (?:iphone|ios|android))?", t)
+    m = re.fullmatch(r"(\d{1,2}) ?(?:gb)?(?: ram)?(?: (?:iphone|ios|android))?", t)
     if m and 2 <= int(m.group(1)) <= 32:
         return ("iPhone" if "iphone" in t or "ios" in t else "Android"), int(m.group(1))
     return None
@@ -47,7 +53,7 @@ def plan(model, system, ram):
         b = model["quants"].get(q)
         if not b or catalog.is_direct(model, q):        # PocketPal takes one plain file
             continue
-        if b / catalog.GB + catalog.kv_gb(model, CTX) <= limit:
+        if b / catalog.GB + catalog.kv_gb(model, min(CTX, (model.get("arch") or {}).get("context_length") or CTX)) <= limit:
             return q, round(b / catalog.GB, 2)
     return None
 

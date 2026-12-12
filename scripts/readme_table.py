@@ -30,7 +30,7 @@ def link(m):
 
 
 def table(cat):
-    rows = ["| Computer | Budget | Best overall | Best writer | Thinks first | Fastest |",
+    rows = ["| Computer | Budget | Best overall | Best writer | Thinks first | Fast (estimate) |",
             "|---|---|---|---|---|---|"]
     for label, prof in MACHINES:
         m = hw.detect(prof)
@@ -54,8 +54,9 @@ def sample(cat, prof="rtx4070"):
              "  AI budget  %.1f GB for the model" % m["budget_gb"], ""]
     for i, (lane, data) in enumerate([x for x in p.items() if not x[1].get("same_as")], 1):
         mod = data["model"]
-        lines.append("  %d %-14s %s  (%s, %.1f GB, %dK ctx)" % (
-            i, data["title"], mod["name"], mod["plan"]["quant"], mod["plan"]["size_gb"], mod["plan"]["ctx"] // 1024))
+        lines.append("  %d %-14s %s  (%s, %.1f GB weights, %.1f GB memory, %dK ctx)" % (
+            i, data["title"], mod["name"], mod["plan"]["quant"], mod["plan"]["size_gb"],
+            mod["plan"]["need_gb"], mod["plan"]["ctx"] // 1024))
     lines.append("  t %-14s the most downloaded uncensored models that fit here" % "Top on HF")
     lines.append("  p %-14s any GGUF repo from Hugging Face" % "Paste my own")
     return "\n".join(lines)
@@ -70,7 +71,7 @@ def top_table(cat, n=15):
             size += " (%gB active)" % m["active_b"]
         rows.append("| %d | %s | %s | %s | %s | %s |" % (
             m["hf_rank"], link(m), m["author"], "%.1fM" % (d / 1e6) if d >= 1e6 else "%dK" % (d // 1000),
-            "%.1f" % m["ugi"] if m.get("ugi") is not None else "new", size))
+            "%.1f" % m["ugi"] if m.get("ugi") is not None else "unscored", size))
     return "\n".join(rows)
 
 

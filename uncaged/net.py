@@ -5,12 +5,28 @@ import re
 import time
 import urllib.error
 import urllib.request
+import urllib.parse
 
 from . import __version__
 
 UA = "uncaged/%s" % __version__
 TIMEOUT = 30
 RATE_LIMIT_WAITS = 2        # the catalog build raises this
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_local = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+
+def open_request(request, timeout=TIMEOUT):
+    url = request if isinstance(request, str) else request.full_url
+    if urllib.parse.urlsplit(url).hostname in {"localhost", "127.0.0.1", "::1"}:
+        return _local.open(request, timeout=timeout)
+    return urllib.request.urlopen(request, timeout=timeout)
 
 
 def _req(url, headers=None, data=None, method=None):
@@ -38,7 +54,7 @@ def get(url, timeout=TIMEOUT, retries=2, headers=None):
     attempt = 0
     while attempt <= retries:
         try:
-            with urllib.request.urlopen(_req(url, headers), timeout=timeout) as r:
+            with open_request(_req(url, headers), timeout=timeout) as r:
                 return r.read()
         except urllib.error.HTTPError as e:
             if e.code == 429 and waits < RATE_LIMIT_WAITS:
@@ -67,10 +83,10 @@ def get_range(url, start, end):
     return get(url, headers={"Range": "bytes=%d-%d" % (start, end)})
 
 
-def post_json(url, payload, timeout=TIMEOUT):
+def post_json(url, payload, timeout=TIMEOUT, method="POST"):
     data = json.dumps(payload).encode("utf-8")
-    req = _req(url, {"Content-Type": "application/json"}, data, "POST")
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    req = _req(url, {"Content-Type": "application/json"}, data, method)
+    with open_request(req, timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8") or "{}")
 
 
@@ -78,7 +94,7 @@ def post_stream(url, payload, timeout=600):
     """POST and yield one decoded JSON object per line (Ollama streaming)."""
     data = json.dumps(payload).encode("utf-8")
     req = _req(url, {"Content-Type": "application/json"}, data, "POST")
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with open_request(req, timeout=timeout) as r:
         for line in r:
             line = line.strip()
             if line:

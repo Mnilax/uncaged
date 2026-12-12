@@ -9,9 +9,9 @@ HF = "https://huggingface.co"
 QUANTS = ("Q8_0", "Q6_K", "Q5_K_M", "Q4_K_M", "IQ4_XS", "Q3_K_M", "IQ3_M", "Q2_K")
 
 
-def file_url(repo, path):
+def file_url(repo, path, revision="main"):
     """Download URL of one file in a repo (names with spaces happen)."""
-    return "%s/%s/resolve/main/%s" % (HF, repo, quote(path))
+    return "%s/%s/resolve/%s/%s" % (HF, repo, revision, quote(path))
 
 
 def repo_guesses(model_id):

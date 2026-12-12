@@ -6,10 +6,17 @@
 import json
 import sys
 import time
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MODELS = {"llama3.2:latest"}
 SIZES = {}
+DIGESTS = {}
+REQUESTS = []
+
+
+def digest(name):
+    return DIGESTS.get(name, hashlib.sha256(name.encode()).hexdigest())
 
 ANSWERS = {
     "astrology": "No. Controlled studies find no link between birth charts and personality or fate.",
@@ -46,10 +53,21 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/api/version":
             return self._json({"version": "0.99.0-fake"})
         if self.path == "/api/tags":
-            return self._json({"models": [{"name": m} for m in sorted(MODELS)]})
+            return self._json({"models": [{"name": m, "digest": digest(m)} for m in sorted(MODELS)]})
         if self.path == "/api/ps":
             return self._json({"models": [{"name": m, "size": 8e9, "size_vram": 8e9} for m in sorted(MODELS)]})
         self._json({"error": "not found"}, 404)
+
+    def do_DELETE(self):
+        b = self._body()
+        if self.path != "/api/delete":
+            return self._json({"error": "not found"}, 404)
+        tag = b["model"] if ":" in b["model"] else b["model"] + ":latest"
+        if tag not in MODELS:
+            return self._json({"error": "model not found"}, 404)
+        MODELS.remove(tag)
+        DIGESTS.pop(tag, None)
+        return self._json({})
 
     def do_POST(self):
         b = self._body()
@@ -61,16 +79,21 @@ class H(BaseHTTPRequestHandler):
             MODELS.add(b["model"] if ":" in b["model"] else b["model"] + ":latest")
             return self._stream(ev, 0.03)
         if self.path == "/api/create":
-            MODELS.add(b["model"] + ":latest")
+            tag = b["model"] if ":" in b["model"] else b["model"] + ":latest"
+            MODELS.add(tag)
+            DIGESTS[tag] = hashlib.sha256(json.dumps(b, sort_keys=True).encode()).hexdigest()
             return self._json({"status": "success"})
         if self.path == "/api/delete":
-            MODELS.discard(b["model"])
-            MODELS.discard(b["model"] + ":latest")
-            return self._json({})
+            return self._json({"error": "method not allowed"}, 405)
         if self.path == "/api/show":
             caps = ["completion", "thinking"] + (["vision"] if "vision" in b.get("model", "") else [])
-            return self._json({"capabilities": caps})
+            if b["model"].startswith("remote-alias"):
+                return self._json({"capabilities": caps, "remote_host": "https://example.invalid"})
+            if b["model"].startswith("unknown"):
+                return self._json({"capabilities": caps})
+            return self._json({"capabilities": caps, "details": {"format": "gguf"}})
         if self.path == "/api/chat":
+            REQUESTS.append(b)
             q = (b.get("messages") or [{}])[-1].get("content", "").lower()
             text = next((v for k, v in ANSWERS.items() if k in q), None)
             if text is None:

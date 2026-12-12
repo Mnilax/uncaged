@@ -36,21 +36,28 @@
     if (-not $Py) {
         Say 'Python 3.9+ not found. Installing uv (astral.sh) to get Python 3.12, no admin needed.'
         powershell -NoProfile -ExecutionPolicy ByPass -Command 'irm https://astral.sh/uv/install.ps1 | iex'
+        if ($LASTEXITCODE -ne 0) { throw 'uv installation failed.' }
         $env:Path = (Join-Path $env:USERPROFILE '.local\bin') + ';' + $env:Path
         uv python install 3.12
+        if ($LASTEXITCODE -ne 0) { throw 'Python installation failed.' }
         $Py = (uv python find 3.12).Trim()
+        if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $Py -PathType Leaf)) { throw 'Python was not found.' }
     }
     Say "Python: $Py"
 
     New-Item -ItemType Directory -Force -Path $HomeDir, $Bin | Out-Null
+    $next = $null
+    $tmp = $null
     if (Get-Command git -ErrorAction SilentlyContinue) {
         if (Test-Path (Join-Path $App '.git')) {
             Say 'Updating uncaged'
             git -C $App pull --ff-only --quiet
+            if ($LASTEXITCODE -ne 0) { throw 'git pull failed. Existing installation kept.' }
         } else {
-            if (Test-Path $App) { Remove-Item -Recurse -Force $App }
+            $next = Join-Path $HomeDir ('app-' + [guid]::NewGuid())
             Say 'Downloading uncaged'
-            git clone --depth 1 --quiet "https://github.com/$Repo.git" $App
+            git clone --depth 1 --quiet "https://github.com/$Repo.git" $next
+            if ($LASTEXITCODE -ne 0) { throw 'git clone failed. Existing installation kept.' }
         }
     } else {
         Say 'Downloading uncaged (zip)'
@@ -59,13 +66,42 @@
         $zip = Join-Path $tmp 'u.zip'
         Invoke-WebRequest -UseBasicParsing "https://github.com/$Repo/archive/refs/heads/main.zip" -OutFile $zip
         Expand-Archive $zip -DestinationPath $tmp
-        if (Test-Path $App) { Remove-Item -Recurse -Force $App }
-        Move-Item (Get-ChildItem $tmp -Directory | Select-Object -First 1).FullName $App
-        Remove-Item -Recurse -Force $tmp
+        $next = (Get-ChildItem -LiteralPath $tmp -Directory | Select-Object -First 1).FullName
+    }
+    if ($next) {
+        if (!(Test-Path -LiteralPath (Join-Path $next 'uncaged.py') -PathType Leaf)) {
+            throw 'Downloaded app is incomplete. Existing installation kept.'
+        }
+        $backup = Join-Path $HomeDir ('app-backup-' + [guid]::NewGuid())
+        if (Test-Path -LiteralPath $App) {
+            Move-Item -LiteralPath $App -Destination $backup
+            Say "Previous app saved at $backup"
+        }
+        try {
+            Move-Item -LiteralPath $next -Destination $App
+        } catch {
+            if (Test-Path -LiteralPath $backup) { Move-Item -LiteralPath $backup -Destination $App }
+            throw
+        }
+        if ($tmp) {
+            Remove-Item -LiteralPath $zip -Force
+            [IO.Directory]::Delete($tmp)
+        }
     }
 
     $cmd = Join-Path $Bin 'uncaged.cmd'
-    Set-Content -Path $cmd -Encoding ASCII -Value "@echo off`r`n`"$Py`" `"$App\uncaged.py`" %*"
+    # cmd reads UTF-8 paths after the code page switch. Restore the caller's code page on return.
+    $lines = @(
+        '@echo off'
+        'setlocal DisableDelayedExpansion'
+        'for /f "tokens=2 delims=:" %%C in (''chcp'') do set "_oldcp=%%C"'
+        'chcp 65001 >nul'
+        ('"{0}" "%~dp0..\app\uncaged.py" %*' -f $Py.Replace('%', '%%'))
+        'set "_rc=%errorlevel%"'
+        'if defined _oldcp chcp %_oldcp% >nul'
+        'exit /b %_rc%'
+    )
+    [IO.File]::WriteAllLines($cmd, $lines, [Text.UTF8Encoding]::new($false))
     $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
     if (-not ($userPath -split ';' | Where-Object { $_ -eq $Bin })) {
         [Environment]::SetEnvironmentVariable('Path', ($(if ($userPath) { "$userPath;" } else { '' }) + $Bin), 'User')

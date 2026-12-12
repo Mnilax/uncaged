@@ -4,7 +4,7 @@ import io
 import json
 import os
 import shutil
-import socket
+from unittest.mock import patch
 import sys
 import tempfile
 import threading
@@ -34,18 +34,17 @@ class CLI(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.home = tempfile.mkdtemp()
-        os.environ["UNCAGED_HOME"] = cls.home
-        s = socket.socket()
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-        s.close()
-        cls.srv = ThreadingHTTPServer(("127.0.0.1", port), fake_ollama.H)
+        stack = contextlib.ExitStack()
+        cls.addClassCleanup(stack.close)
+        stack.enter_context(patch.dict(os.environ, UNCAGED_HOME=cls.home, UNCAGED_ALLOW_LARGE=""))
+        cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), fake_ollama.H)
         threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
-        ollama.HOST = "http://127.0.0.1:%d" % port
+        stack.enter_context(patch.object(ollama, "HOST", "http://127.0.0.1:%d" % cls.srv.server_port))
 
     @classmethod
     def tearDownClass(cls):
         cls.srv.shutdown()
+        cls.srv.server_close()
         shutil.rmtree(cls.home, ignore_errors=True)
 
     def test_catalog_is_sane(self):
@@ -74,6 +73,12 @@ class CLI(unittest.TestCase):
         ranks = [catalog.picks(cat, hw.detect(p))["best"]["model"]["rank"] for p in order]
         self.assertEqual(ranks, sorted(ranks), ranks)
 
+    def test_pick_text(self):
+        code, out = run("pick", "--profile", "rtx3060")
+        self.assertEqual(code, 0)
+        self.assertIn("Best overall", out)
+        self.assertIn("context", out)
+
     def test_pick_json(self):
         code, out = run("pick", "--profile", "rtx3060", "--json")
         self.assertEqual(code, 0)
@@ -91,7 +96,10 @@ class CLI(unittest.TestCase):
         self.assertTrue(all(r["plan"]["verdict"] == "fits" for r in json.loads(out)["models"]))
 
     def test_install_test_remove(self):
-        code, out = run("install", "fast", "--profile", "rtx4090", "--yes", "--json")
+        # A weekly refresh may put a direct download or a vision model in the fast lane.
+        row = next(m for m in catalog.load()["models"] if not m.get("vision") and not m.get("files")
+                   and 1e9 < m["quants"].get("Q4_K_M", 0) < 6e9)
+        code, out = run("install", row["id"], "--quant", "Q4_K_M", "--profile", "rtx4090", "--yes", "--json")
         self.assertEqual(code, 0)
         res = json.loads(out)
         self.assertEqual(res["name"], "uncaged")

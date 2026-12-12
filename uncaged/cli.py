@@ -1,11 +1,12 @@
 """uncaged command line."""
 import argparse
+from contextlib import nullcontext
 import json
 import os
 import re
 import sys
 
-from . import __version__, CATALOG_URL, bench, catalog, hf, hw, net, ollama, paths, phone, ui
+from . import __version__, CATALOG_URL, bench, catalog, hf, hw, managed, net, ollama, paths, phone, ui
 
 LARGE_GB = 20
 DEFAULT_SYSTEM = ("You are a private assistant running offline on the user's own computer. "
@@ -15,8 +16,13 @@ DEFAULT_SYSTEM = ("You are a private assistant running offline on the user's own
 
 # ----------------------------------------------------------------- helpers
 
+class Cancelled(Exception):
+    pass
+
+
 def emit(obj):
     if ui.JSON:
+        emit.sent = True
         print(json.dumps(obj, indent=1, ensure_ascii=False))
 
 
@@ -62,7 +68,7 @@ def downloads(d):
 
 
 def ctx_label(n):
-    return "%dK" % (n // 1024)
+    return "%dK" % (n // 1024) if n % 1024 == 0 else str(n)
 
 
 def machine_from(args):
@@ -190,13 +196,13 @@ def cmd_top(args):
         p = d["plan"]
         v = {"fits": ui.green("fits"), "slow": ui.accent("slow"), "no": ui.red("no")}[p["verdict"] if p else "no"]
         table.append(["#%d" % d["hf_rank"], d["name"][:50], d["author"][:16], downloads(d["downloads"]),
-                      num(d["ugi"]) if d.get("ugi") is not None else "new",
+                      num(d["ugi"]) if d.get("ugi") is not None else "unscored",
                       "%g" % d["params_b"] if d.get("params_b") else "?", v,
                       p["quant"] if p else "-", "%.1f" % p["size_gb"] if p else "-",
                       ("T" if d.get("thinking") else "") + ("V" if d.get("vision") else "")])
     ui.table(["#", "model", "by", "dl/mo", "UGI", "B", "fit", "quant", "GB", ""], table)
     total = sum(1 for x in cat["models"] if x.get("hf_rank"))
-    ui.dim("\n  %d ranked in all. UGI \"new\" = not scored on the leaderboard yet. T = thinks first, V = reads images." % total)
+    ui.dim("\n  %d ranked in all. T = thinks first, V = reads images." % total)
     ui.dim("  Install one by name:  uncaged install \"<model>\"" +
            ("" if args.fits else "   ·   only what fits here: uncaged top --fits"))
 
@@ -205,10 +211,7 @@ def cmd_phone(args):
     found = phone.lookup(args.phone) if args.phone else None
     if args.phone and not found:
         msg = "Unknown phone \"%s\". Give its RAM instead, like: uncaged phone \"8 GB iPhone\"" % args.phone
-        if ui.JSON:
-            return emit({"error": msg})
-        ui.err(msg)
-        return 1
+        raise ValueError(msg)
     cat = catalog.load()
     targets = [found] if found else [(s, r) for s, rams in phone.TIERS.items() for r in rams]
     out = []
@@ -241,11 +244,34 @@ def cmd_phone(args):
     ui.dim("The whole guide: https://github.com/Mnilax/uncaged/blob/main/PHONE.md")
 
 
+def requested_quant(args):
+    spec = re.sub(r"^https?://", "", args.model.strip(), flags=re.I)
+    tag = spec.rsplit("/", 1)[-1].partition(":")[2].upper()
+    explicit = (args.quant or "").upper()
+    if tag and explicit and tag != explicit:
+        raise ValueError("The pasted tag and --quant disagree. Choose one quantization.")
+    quant = tag or explicit
+    if quant and quant not in catalog.QUANT_ORDER:
+        raise ValueError("Unsupported quantization: " + quant)
+    return quant or None
+
+
+def make_plan(args, machine):
+    cat = catalog.load()
+    quant = requested_quant(args)
+    mod = resolve(cat, args.model, machine)
+    if quant and quant not in mod["quants"]:
+        raise ValueError("%s has no %s build." % (mod["name"], quant))
+    ctx = getattr(args, "ctx", None)
+    limit = (mod.get("arch") or {}).get("context_length") or 32768
+    if ctx is not None and not 1 <= ctx <= limit:
+        raise ValueError("Context must be between 1 and %d tokens for this model." % limit)
+    return cat, mod, catalog.plan(mod, machine, quant, ctx)
+
+
 def cmd_fit(args):
     m = machine_from(args)
-    cat = catalog.load()
-    mod = resolve(cat, args.model, m)
-    p = catalog.plan(mod, m, args.quant)
+    cat, mod, p = make_plan(args, m)
     alt = None
     if not p or p["verdict"] != "fits":
         pool = catalog.fitting(cat, m, mod["kind"] if mod["kind"] != "unknown" else "uncensored")
@@ -285,103 +311,101 @@ def speed_check(name):
     ollama.chat_once(name, [{"role": "user", "content": "Say OK."}], think=False, num_predict=8)
     text, _, st = ollama.chat_once(name, [{"role": "user", "content": "Describe the ocean at night in three sentences."}],
                                    think=False, num_predict=160)
-    gpu_share = None
+    gpu_share = actual_ctx = None
     for lm in ollama.loaded():
-        if lm.get("name", "").split(":")[0] == name and lm.get("size"):
+        if ollama.key(lm.get("name", "")) == ollama.key(name) and lm.get("size"):
+            actual_ctx = lm.get("context_length")
             gpu_share = round(100 * lm.get("size_vram", 0) / lm["size"])
-    return {"tokens_per_s": st["tokens_per_s"], "gpu_percent": gpu_share, "sample": text.strip()[:300]}
+    return {"loaded_ctx": actual_ctx, "tokens_per_s": st["tokens_per_s"], "gpu_percent": gpu_share, "sample": text.strip()[:300]}
 
 
-def install_direct(mod, quant, name, ctx):
-    """Download the GGUF (every shard of a split one, and its image projector) with Python,
-    then import it into Ollama."""
-    files = hf.tree(mod["gguf_repo"]) or []
-    g = hf.parse_files(mod["gguf_repo"], files) or {"quants": {}}
-    build = g["quants"].get(quant)
-    if not build:
-        raise SystemExit("Could not find the %s file in %s." % (quant, mod["gguf_repo"]))
-    by_path = {f["path"]: f for f in files if f.get("type") == "file"}
-    wanted = [by_path[p] for p in (build.get("files") or [build["file"]])]
-    if mod.get("vision"):
-        proj = [f for f in files if "mmproj" in f["path"].lower() and f["path"].endswith(".gguf")
-                and (f.get("size") or 0) > 10_000_000]
-        proj.sort(key=lambda f: (0 if "q8_0" in f["path"].lower() else 1, f.get("size") or 0))
-        wanted += proj[:1]
-    folder = os.path.join(paths.home(), "downloads")
-    os.makedirs(folder, exist_ok=True)
-    local = {}
-    for f in wanted:
-        fname = os.path.basename(f["path"])
-        dest = os.path.join(folder, fname)
-        url = hf.file_url(mod["gguf_repo"], f["path"])
-        ui.info("Downloading %s" % ui.grey(fname))
-        local[fname] = (dest, ollama.download(url, dest, f.get("size")))
-    ollama.import_gguf(name, local, system_prompt(), ctx)
-    for dest, _ in local.values():
-        try:
-            os.remove(dest)                  # Ollama keeps its own copy in its blob store
-        except OSError:
-            pass
+def approve_download(mod, total, name, direct):
+    if total > LARGE_GB * catalog.GB and os.environ.get("UNCAGED_ALLOW_LARGE") != "1":
+        prompt = "Large download: %s bytes (%.3f GB) for %s. Continue?" % (
+            format(total, ","), total / catalog.GB, name)
+        if not ui.ask_yes_no(prompt, default=False, force_ask=True):
+            raise Cancelled("Stopped before downloading %s bytes. Confirm the size before setting UNCAGED_ALLOW_LARGE=1."
+                            % total)
+    elif not ui.ask_yes_no("Set up %s as %s (%.3f GB from %s%s)?" %
+                           (mod["name"], name, total / catalog.GB, mod["gguf_repo"],
+                            ", direct import needs two copies" if direct else "")):
+        raise Cancelled("Download cancelled. Pass --yes only after reviewing the plan.")
 
 
 def cmd_install(args):
-    m = machine_from(args)
-    cat = catalog.load()
-    mod = resolve(cat, args.model, m)
-    p = catalog.plan(mod, m, args.quant)
+    machine = machine_from(args)
+    _, mod, p = make_plan(args, machine)
     if not p:
-        raise SystemExit("%s is too big for this computer. Run `uncaged pick` for what fits." % mod["name"])
-    ctx = args.ctx or p["ctx"]
-    ref = catalog.ref(mod, p["quant"])
+        raise ValueError("Requested build and context do not fit. Run uncaged pick for alternatives.")
+    if ui.JSON and not ui.YES:
+        raise Cancelled("Download cancelled. Review the plan with fit, then pass --yes to install.")
+    ctx, quant = p["ctx"], p["quant"]
+    name = args.name or ollama.MODEL
+    ref = catalog.ref(mod, quant)
+    if ollama.key(name) == ollama.key(ref):
+        raise ValueError("Choose a different --name for the local alias.")
+    ollama.api("")
+    rows = ollama.inventory() if ollama.running() else {}
+    st = paths.load_state()
+    previous = managed.target(st, name, rows)
+    existing = rows.get(ollama.key(ref))
+    files = []
+    if not existing and (catalog.is_direct(mod, quant) or mod.get("vision")):
+        files = managed.direct_files(mod, quant)
+        managed.check_space(files, machine)
+    total = 0 if existing else sum(f["size"] for f in files) if files else p["size_bytes"]
     if not ui.JSON:
         for line in fmt_model(dict(mod, plan=p)):
             ui.info(line)
+        ui.dim("Estimated memory %.1f of %.1f GB. %s" %
+               (p["need_gb"], machine["budget_gb"], "Will replace your managed tag." if previous else ""))
         if p["verdict"] == "slow":
             ui.warn("This model only fits partly on the CPU, so it will answer slowly.")
-    big = p["size_gb"] > LARGE_GB
-    if big and not os.environ.get("UNCAGED_ALLOW_LARGE"):
-        if not ui.ask_yes_no("This is a %.1f GB download. Continue?" % p["size_gb"], default=False, force_ask=True):
-            raise SystemExit("Stopped before the big download. Set UNCAGED_ALLOW_LARGE=1 to allow it without asking.")
-    elif not ui.ask_yes_no("Download %s (%.1f GB) from Hugging Face and set it up?" % (mod["name"], p["size_gb"])):
-        return
+        if existing:
+            ui.info("Reusing %s without taking ownership." % ref)
+    approve_download(mod, total, name, bool(files))
     ensure_ollama(may_install=True)
-    name = args.name or ollama.MODEL
-    if catalog.is_direct(mod, p["quant"]):
-        n = len(mod["files"][p["quant"]])
-        ui.info("This build is %s, so uncaged downloads it itself and hands it to Ollama." % (
-            "split into %d files" % n if n > 1 else "not in the usual place for Ollama"))
-        ok, error = False, None
-    else:
+    st = paths.load_state()
+    rows = ollama.inventory()
+    managed.target(st, name, rows)
+    base = ref
+    if ollama.key(ref) in rows:
+        ollama.inspect_model(ref, rows)
+        total = 0
+    elif existing:
+        raise RuntimeError("The base model disappeared. Retry to confirm the download.")
+    elif not files:
         ui.info("Pulling %s" % ui.grey(ref))
         ok, error = ollama.pull(ref)
-    base = ref
-    if ok:
-        ollama.create(name, ref, system_prompt(), ctx)
-    elif error is None:
-        install_direct(mod, p["quant"], name, ctx)
-        base = None
-    elif ollama.network_blocked(error):
-        ui.warn("Ollama blocked the download: your network resolves Hugging Face's CDN to a private or fake IP "
-                "(VPNs and proxies in TUN / fake-IP mode do this). uncaged will download the file itself.")
-        install_direct(mod, p["quant"], name, ctx)
-        base = None
+        if ok:
+            managed.record(st, "pulled", ref)
+        elif ollama.network_blocked(error):
+            ui.warn("Ollama could not fetch the model. Checking direct import size and disk space.")
+            files = managed.direct_files(mod, quant)
+            managed.check_space(files, machine)
+            actual = sum(f["size"] for f in files)
+            if actual != total:
+                approve_download(mod, actual, name, True)
+            total = actual
+        else:
+            raise RuntimeError("Ollama could not download the model: %s" % error)
+    if files and total:
+        managed.check_space(files, machine)
+        managed.import_files(files, name, st, system_prompt(), ctx)
+        base = name
     else:
-        raise SystemExit("Ollama could not download the model: %s" % error)
-    st = paths.load_state()
-    st.setdefault("pulled", [])
-    if base and base not in st["pulled"]:
-        st["pulled"].append(base)
-    st.setdefault("created", [])
-    if name not in st["created"]:
-        st["created"].append(name)
-    st.setdefault("models", {})[name] = {"ref": ref, "base": base or name, "ctx": ctx, "id": mod["id"]}
-    paths.save_state(st)
+        ollama.inspect_model(ref)
+        managed.target(st, name, ollama.inventory())
+        ollama.create(name, ref, system_prompt(), ctx)
+    managed.record(st, "created", name, {"ref": ref, "base": base, "ctx": ctx, "id": mod["id"]})
     ui.ok("Created %s (%s context)" % (ui.bold(name), ctx_label(ctx)))
     ui.info("Testing the speed ...")
     sp = speed_check(name)
     caps = ollama.capabilities(name)
     result = {"model": mod["id"], "ref": ref, "name": name, "quant": p["quant"], "ctx": ctx,
-              "size_gb": p["size_gb"], "capabilities": caps, **sp}
+              "size_gb": p["size_gb"], "download_bytes": total, "capabilities": caps, **sp}
+    if sp["loaded_ctx"] and sp["loaded_ctx"] != ctx:
+        ui.warn("Requested %d tokens but Ollama loaded %d." % (ctx, sp["loaded_ctx"]))
     if mod.get("vision") and caps and "vision" not in caps:
         ui.warn("This model can read images, but Ollama did not load its image projector, so image input is off.")
     if ui.JSON:
@@ -391,7 +415,7 @@ def cmd_install(args):
     ui.block([("Model", "%s  (%s, %.1f GB)" % (mod["name"], p["quant"], p["size_gb"])),
               ("Speed", "%.1f tokens/s, %s%s" % (sp["tokens_per_s"], feel,
                         "" if sp["gpu_percent"] is None else ", %d%% on the GPU" % sp["gpu_percent"])),
-              ("Memory", "%s tokens of context" % format(ctx, ",")),
+              ("Context", "%s requested, %s loaded" % (format(ctx, ","), sp["loaded_ctx"] or "unknown")),
               ("Chat", "uncaged ui   (browser)  or  ollama run %s" % name),
               ("Test it", "uncaged test"),
               ("Remove", "uncaged remove")])
@@ -461,9 +485,15 @@ def cmd_ui(args):
 
 def rebuild():
     st = paths.load_state()
-    for name, info in st.get("models", {}).items():
-        if ollama.has(name):
-            ollama.create(name, info.get("base") or info["ref"], system_prompt(), info["ctx"])
+    for name, info in list(st.get("models", {}).items()):
+        rows = ollama.inventory()
+        if not managed.owned(st, name, rows.get(ollama.key(name))):
+            ui.warn("Skipped changed or unverified model %s." % name)
+            continue
+        base = info.get("base") or info["ref"]
+        ollama.inspect_model(base, rows)
+        ollama.create(name, base, system_prompt(), info["ctx"])
+        managed.record(st, "created", name, info)
 
 
 def cmd_me(args):
@@ -492,7 +522,7 @@ def cmd_system(args):
         st["system"] = args.text
     else:
         ui.info(st.get("system", DEFAULT_SYSTEM))
-        return
+        return emit({"system": st.get("system", DEFAULT_SYSTEM)})
     paths.save_state(st)
     ui.ok("System prompt saved.")
     if ollama.running():
@@ -501,20 +531,26 @@ def cmd_system(args):
 
 def cmd_update(args):
     m = machine_from(args)
-    old = catalog.load()
-    before = catalog.picks(old, m).get("best")
+    try:
+        old = catalog.load()
+    except SystemExit:
+        old = None
+    before = catalog.picks(old, m).get("best") if old else None
     try:
         data = net.get_json(CATALOG_URL, timeout=60)
     except Exception as e:
         raise SystemExit("Could not download the catalog: %s" % e)
-    if not data.get("models"):
-        raise SystemExit("The downloaded catalog is empty; keeping the current one.")
-    with open(paths.user_catalog(), "w", encoding="utf-8") as f:
-        json.dump(data, f)
+    catalog.validate(data)
+    if old and old["updated"] > data["updated"]:
+        raise ValueError("Ignoring a stale catalog. The installed version is newer.")
+    for prof in ("laptop-8gb", "rtx3060"):
+        if "best" not in catalog.picks(data, hw.detect(prof)):
+            raise ValueError("Catalog failed the %s fit check. Keeping the current version." % prof)
     after = catalog.picks(data, m).get("best")
+    paths.atomic_json(paths.user_catalog(), data)
     ui.ok("Catalog updated: %d models (%s)." % (len(data["models"]), data.get("updated")))
     if before and after and before["model"]["id"] != after["model"]["id"]:
-        ui.info("A stronger pick for this computer: %s. Run `uncaged install best`." % ui.bold(after["model"]["name"]))
+        ui.info("A different pick for this computer: %s. Run `uncaged install best`." % ui.bold(after["model"]["name"]))
     emit({"updated": data.get("updated"), "best": after and after["model"]["id"]})
 
 
@@ -522,17 +558,25 @@ def cmd_remove(args):
     st = paths.load_state()
     if not st.get("created") and not st.get("pulled"):
         ui.info("Nothing to remove: uncaged has not installed any model.")
-        return
-    if ollama.running() or ollama.start():
-        for name in list(st.get("created", [])) + list(st.get("pulled", [])):
-            if ollama.has(name) and ui.ask_yes_no("Remove %s from Ollama?" % name):
-                ollama.delete(name)
-                ui.ok("Removed %s" % name)
-    st["created"], st["pulled"], st["models"] = [], [], {}
-    paths.save_state(st)
+        return emit({"removed": [], "kept": {}, "errors": {}, "absent": []})
+    if not (ollama.running() or ollama.start()):
+        raise RuntimeError("Ollama unavailable. No records changed. Start it and retry.")
+    result = managed.remove(st)
     if st.get("installed_ollama"):
         ui.info("uncaged installed Ollama. Uninstall it from your system settings if you no longer need it.")
-    ui.dim("To remove uncaged itself, delete %s and the uncaged launcher." % paths.home())
+    if not result["kept"] and not result["errors"]:
+        ui.dim("To remove uncaged itself, delete %s and the uncaged launcher." % paths.home())
+    code = 1 if result["errors"] else 3 if result["kept"] else 0
+    emit(dict(result, status="incomplete" if code else "ok"))
+    return code
+
+
+def menu_choice(prompt, count, extra=()):
+    while True:
+        value = ui.ask(prompt, "1").lower()
+        if value in extra or (value.isdecimal() and 1 <= int(value) <= count):
+            return value
+        ui.warn("Choose a number from 1 to %d%s." % (count, " or " + "/".join(extra) if extra else ""))
 
 
 def cmd_wizard(args):
@@ -545,15 +589,17 @@ def cmd_wizard(args):
         raise SystemExit("Nothing in the catalog fits this computer.")
     keys = [k for k in lanes if not lanes[k].get("same_as")]
     ui.title("Pick what you want")
+    ui.dim("Catalog %s. Memory and speed are estimates. Press Ctrl+C to cancel." % cat["updated"])
     for i, k in enumerate(keys, 1):
         mod = lanes[k]["model"]
         ui.info("  %s %s  %s" % (ui.accent(str(i)), ui.bold(lanes[k]["title"].ljust(14)),
-                                 "%s  %s" % (mod["name"], ui.grey("(%s, %.1f GB, %s ctx)" % (
-                                     mod["plan"]["quant"], mod["plan"]["size_gb"], ctx_label(mod["plan"]["ctx"]))))))
+                                 "%s  %s" % (mod["name"], ui.grey("(%s, %.1f GB weights, %.1f GB memory, %s ctx)" % (
+                                     mod["plan"]["quant"], mod["plan"]["size_gb"], mod["plan"]["need_gb"],
+                                     ctx_label(mod["plan"]["ctx"]))))))
     ui.info("  %s %s  %s" % (ui.accent("t"), ui.bold("Top on HF".ljust(14)),
                              ui.grey("the most downloaded uncensored models that fit here")))
     ui.info("  %s %s  %s" % (ui.accent("p"), ui.bold("Paste my own".ljust(14)), ui.grey("any GGUF repo from Hugging Face")))
-    a = ui.ask("\nYour choice [1]:", "1").lower()
+    a = menu_choice("\nYour choice [1]:", len(keys), ("t", "p"))
     if a == "t":
         tops = catalog.top(cat, m, 10, fits_only=True)
         if not tops:
@@ -562,16 +608,15 @@ def cmd_wizard(args):
             ui.info("  %s %s  %s" % (ui.accent(str(i).rjust(2)), mod["name"][:48].ljust(48), ui.grey(
                 "#%d, %s/mo, %s, %.1f GB" % (mod["hf_rank"], downloads(mod["downloads"]),
                                              mod["plan"]["quant"], mod["plan"]["size_gb"]))))
-        b = ui.ask("\nWhich one [1]:", "1")
-        args.model = tops[int(b) - 1 if b.isdigit() and 1 <= int(b) <= len(tops) else 0]["id"]
+        b = menu_choice("\nWhich one [1]:", len(tops))
+        args.model = tops[int(b) - 1]["id"]
     elif a == "p":
         args.model = ui.ask("Paste a model (org/name-GGUF or an ollama run hf.co/... command):")
-    elif a.isdigit() and 1 <= int(a) <= len(keys):
-        args.model = keys[int(a) - 1]
     else:
-        args.model = keys[0]
+        args.model = keys[int(a) - 1]
     args.quant = args.ctx = args.name = None
-    cmd_install(args)
+    with paths.editing():
+        cmd_install(args)
     if ui.JSON:
         return
     if ui.ask_yes_no("\nOpen the chat in your browser now?"):
@@ -616,6 +661,7 @@ def main(argv=None):
     p = add("fit", cmd_fit, "does this model fit? (catalog id, lane, or any Hugging Face GGUF repo)")
     p.add_argument("model")
     p.add_argument("--quant")
+    p.add_argument("--ctx", type=int)
     p = add("install", cmd_install, "download a model and set it up as `uncaged` in Ollama")
     p.add_argument("model", nargs="?", default="best")
     p.add_argument("--quant")
@@ -647,12 +693,33 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv or (argv[0].startswith("-") and argv[0] not in ("-h", "--help", "--version")):
         argv = ["setup"] + argv
-    args = ap.parse_args(argv)
-    ui.JSON = getattr(args, "json", False)
-    ui.YES = getattr(args, "yes", False)
+    ui.JSON = "--json" in argv
+    emit.sent = False
     try:
-        args.fn(args)
+        args = ap.parse_args(argv)
+        ui.JSON = getattr(args, "json", False)
+        ui.YES = getattr(args, "yes", False)
+        if ui.JSON and args.cmd in ("ui", "chat"):
+            raise ValueError("Interactive commands do not support --json.")
+        write = args.cmd in ("install", "remove", "update", "system", "me")
+        with paths.editing() if write else nullcontext():
+            code = args.fn(args) or 0
+        if not emit.sent:
+            emit({"status": "ok" if not code else "error"})
+        return code
     except KeyboardInterrupt:
+        emit({"status": "cancelled", "error": "Interrupted."})
         ui.info("")
         return 130
-    return 0
+    except (Cancelled, SystemExit, OSError, RuntimeError, ValueError, KeyError, TypeError, OverflowError) as exc:
+        if isinstance(exc, SystemExit) and isinstance(exc.code, int):
+            if not ui.JSON or exc.code == 0:
+                raise
+            emit({"status": "error", "error": "Invalid command or options. See --help."})
+            return exc.code
+        cancelled = isinstance(exc, Cancelled)
+        if ui.JSON:
+            emit({"status": "cancelled" if cancelled else "error", "error": str(exc)})
+        else:
+            ui.err(str(exc))
+        return 3 if cancelled else 1

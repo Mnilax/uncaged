@@ -24,16 +24,18 @@ for keyboard input. Never use `--profile` for the real machine; it simulates har
    Use only the numbers in the JSON.
 2. `uncaged pick --json`. Show each lane in one or two lines: `best`, `smart`, `writer`, `thinker`, `vision`, `fast`, `popular`, `trending`
    (lanes with nothing that fits are missing). For each: name, UGI, NatInt, quant, download size, context.
-   Also show `original` (the maker's own version) for comparison if present. Ask which one to install; `best` is the default.
+   Explain that `fast` estimates speed and `trending` ranks downloads without UGI scores.
+   Also show `original` (the maker's own version) for comparison if present. Ask which one to install.
    If the person names their own model or pastes a Hugging Face link, run `uncaged fit "<what they pasted>" --json`
-   and report `plan` (or `closest_fit` when it does not fit).
+   and report `plan` (or `closest_fit` when it does not fit). Carry the original HF tag, `--quant` and `--ctx`
+   through to installation. Include the exact `size_bytes` of the weights. Direct imports may add a projector.
 3. Ask before installing, with the download size. If Ollama is missing, say the install also installs Ollama.
    Over 20 GB: ask a separate yes with the exact size, then set `UNCAGED_ALLOW_LARGE=1` for that one command.
 4. `uncaged install <lane or id> --yes --json`. Downloads take minutes: use a long timeout or run it in the background,
    and do not start it twice.
-5. Report `tokens_per_s` and `gpu_percent` in plain words (10+ tokens/s feels smooth). Then tell them:
+5. Report `tokens_per_s`, `gpu_percent`, requested `ctx` and measured `loaded_ctx` when available. Then tell them:
    `uncaged ui` opens the private chat in the browser, `uncaged test` runs the 20-question refusal check,
-   `uncaged remove` undoes everything.
+   `uncaged remove` offers to remove verified model tags. Browser history and the app remain.
 
 ## Rules
 
@@ -41,7 +43,8 @@ for keyboard input. Never use `--profile` for the real machine; it simulates har
 - Model files come only from huggingface.co (GGUF, no custom code). Ollama only from ollama.com, winget or Homebrew.
 - Never change antivirus, firewall or other security settings. Keep Ollama on 127.0.0.1.
 - Never delete the person's other models or files. Removing is `uncaged remove`, which asks first.
-- If a command fails, show its message, say what happened in one sentence, and stop. Do not improvise workarounds.
+- Check the exit code. For code 3 report cancellation or the items kept during removal. A tag conflict
+  requires a different `--name`. Never force an overwrite. Show the message and stop on failure.
 
 ## Other commands
 
@@ -53,4 +56,4 @@ for keyboard input. Never use `--profile` for the real machine; it simulates har
 - `uncaged compare <A> <B> "<question>"`: two installed models answer the same question.
 - `uncaged me "<fact>"`: a fact every chat starts with (`--show`, `--clear`).
 - `uncaged system "<prompt>"`: replace the system prompt (`--reset` restores the default).
-- `uncaged update`: the newest catalog, and whether a stronger pick exists now.
+- `uncaged update`: validate and save the newest catalog, and check whether the best pick changed.

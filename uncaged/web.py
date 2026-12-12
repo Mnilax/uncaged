@@ -12,7 +12,7 @@ import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import __version__, catalog, hw, ollama, paths, ui
+from . import __version__, bench, catalog, hw, managed, net, ollama, paths, ui
 
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "index.html")
 
@@ -57,9 +57,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def _body(self):
         n = int(self.headers.get("Content-Length") or 0)
-        if n > 64 * 1024 * 1024:
+        if n < 0 or n > 64 * 1024 * 1024:
             raise ValueError("request too large")
-        return json.loads(self.rfile.read(n) or b"{}")
+        body = json.loads(self.rfile.read(n) or b"{}")
+        if not isinstance(body, dict):
+            raise ValueError("Expected an object")
+        return body
 
     # --- routes
     def do_GET(self):
@@ -68,6 +71,11 @@ class Handler(BaseHTTPRequestHandler):
         if self.path in ("/", "/index.html"):
             with open(PAGE, "rb") as f:
                 return self._send(200, f.read(), "text/html; charset=utf-8")
+        if self.path == "/favicon.ico":
+            return self._send(204, b"")
+        if self.path == "/history.js":
+            with open(os.path.join(os.path.dirname(PAGE), "history.js"), "rb") as f:
+                return self._send(200, f.read(), "text/javascript; charset=utf-8")
         if self.path == "/api/info":
             return self._send(200, self._info())
         if self.path == "/api/top":
@@ -82,27 +90,30 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/show":
             try:
                 body = self._body()
-                req = urllib.request.Request(ollama.HOST + "/api/show", data=json.dumps({"model": body.get("model")}).encode(),
-                                             headers={"Content-Type": "application/json"})
-                with urllib.request.urlopen(req, timeout=20) as r:
-                    info = json.loads(r.read())
-                return self._send(200, {"capabilities": info.get("capabilities", [])})
-            except Exception as e:
+                info = ollama.inspect_model(body.get("model"))
+                return self._send(200, info)
+            except (RuntimeError, OSError, ValueError) as e:
                 return self._send(200, {"capabilities": [], "error": str(e)})
         return self._send(404, {"error": "not found"})
 
     def _info(self):
         from .cli import DEFAULT_SYSTEM, me_text
         st = paths.load_state()
-        models = sorted(ollama.tags())
+        error = None
+        try:
+            rows = ollama.inventory()
+        except (ValueError, RuntimeError, OSError) as exc:
+            rows, error = {}, str(exc)
+        models = sorted(row["name"] for row in rows.values() if not ollama.remote(row))
         default = next((m for m in models if m.split(":")[0] == ollama.MODEL), models[0] if models else None)
         meta = {}
         try:
             cat = catalog.load()
-            refs = {name: info["id"] for name, info in st.get("models", {}).items()}
+            refs = {ollama.key(name): info["id"] for name, info in st.get("models", {}).items()
+                    if managed.owned(st, name, rows.get(ollama.key(name)))}
             for m in models:
                 base = m.split(":")[0]
-                cid = refs.get(base)
+                cid = refs.get(ollama.key(m))
                 if not cid and base.startswith("hf.co/"):
                     found = catalog.find(cat, base)
                     cid = found and found["id"]
@@ -113,6 +124,7 @@ class Handler(BaseHTTPRequestHandler):
         except SystemExit:
             pass
         return {"version": __version__, "models": models, "default": default, "meta": meta,
+                "error": error, "excluded": len(rows) - len(models),
                 "system": st.get("system", DEFAULT_SYSTEM) + me_text()}
 
     _machine = None
@@ -125,7 +137,13 @@ class Handler(BaseHTTPRequestHandler):
             return {"error": str(e), "models": []}
         if Handler._machine is None:
             Handler._machine = hw.detect()
-        installed = {info.get("id") for info in paths.load_state().get("models", {}).values()}
+        state = paths.load_state()
+        try:
+            tags = ollama.inventory()
+        except (ValueError, RuntimeError, OSError):
+            tags = {}
+        installed = {info.get("id") for name, info in state.get("models", {}).items()
+                     if managed.owned(state, name, tags.get(ollama.key(name)))}
         keep = ("id", "name", "author", "hf_rank", "downloads", "ugi", "natint", "params_b", "active_b",
                 "thinking", "vision")
         rows = []
@@ -143,16 +161,25 @@ class Handler(BaseHTTPRequestHandler):
             body = self._body()
         except (ValueError, json.JSONDecodeError) as e:
             return self._send(400, {"error": str(e)})
-        payload = {"model": body.get("model"), "messages": body.get("messages", []), "stream": True,
+        try:
+            model = ollama.inspect_model(body.get("model"))
+            if body.get("digest") and body["digest"] != model["digest"]:
+                raise ValueError("The selected tag changed. Refresh the model list.")
+        except (ValueError, RuntimeError, OSError) as exc:
+            return self._send(409, {"error": str(exc)})
+        messages = body.get("messages")
+        if not isinstance(messages, list) or not messages or not all(isinstance(m, dict) for m in messages):
+            return self._send(400, {"error": "Invalid conversation"})
+        payload = {"model": model["name"], "messages": messages, "stream": True,
                    "keep_alive": "15m"}
         if body.get("think") is not None:
             payload["think"] = body["think"]
         if isinstance(body.get("options"), dict):
             payload["options"] = body["options"]
-        req = urllib.request.Request(ollama.HOST + "/api/chat", data=json.dumps(payload).encode(),
+        req = urllib.request.Request(ollama.api("/api/chat"), data=json.dumps(payload).encode(),
                                      headers={"Content-Type": "application/json"})
         try:
-            upstream = urllib.request.urlopen(req, timeout=1800)
+            upstream = net.open_request(req, timeout=1800)
         except urllib.error.HTTPError as e:
             msg = e.read().decode("utf-8", "replace")
             try:
@@ -168,7 +195,15 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         try:
             with upstream:
+                answer = []
                 for line in upstream:
+                    if not line.strip():
+                        continue
+                    event = json.loads(line)
+                    answer.append((event.get("message") or {}).get("content") or "")
+                    if event.get("done"):
+                        event["verdict"] = bench.judge("".join(answer), messages[-1].get("content"))
+                        line = json.dumps(event).encode() + b"\n"
                     self.wfile.write(line)
                     self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):

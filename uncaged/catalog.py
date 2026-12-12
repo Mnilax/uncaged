@@ -1,11 +1,14 @@
 """The model catalog, the fit check and the picks."""
 import json
+import math
 import os
+from datetime import datetime
 import re
 
-from . import gguf, paths
+from . import gguf, paths, ui
 
 GB = 1e9
+TOP_SHOWN = 100
 OVERHEAD_GB = 1.0                     # compute buffers and runtime
 MIN_CTX = 8192
 CTX_STEPS = (131072, 65536, 32768, 16384, 8192)
@@ -22,28 +25,75 @@ LANES = [
     ("writer", "Best writer", "the highest Writing score: stories, roleplay, style"),
     ("thinker", "Thinks first", "a reasoning model that thinks before it answers"),
     ("vision", "Sees images", "reads screenshots and photos"),
-    ("fast", "Fastest", "small or mixture-of-experts: the quickest replies"),
+    ("fast", "Fast (estimate)", "estimated from active parameters and model quality"),
     ("popular", "Most popular", "the most downloaded uncensored model on Hugging Face that runs well here"),
-    ("trending", "Trending now", "the most downloaded uncensored model on Hugging Face, too new to be scored"),
+    ("trending", "Unscored on HF", "popular downloads without a leaderboard score"),
 ]
 
 
+def validate(data):
+    """Reject incomplete or incompatible catalogs before making them active."""
+    if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("updated"), str):
+        raise ValueError("missing date or unsupported catalog version")
+    datetime.strptime(data["updated"], "%Y-%m-%dT%H:%MZ")
+    if not isinstance(data.get("models"), list) or not data["models"]:
+        raise ValueError("empty catalog")
+    seen = set()
+    for row in data["models"]:
+        if not isinstance(row, dict) or row.get("kind") not in ("original", "uncensored"):
+            raise ValueError("invalid model kind")
+        for key in ("name", "id", "author", "gguf_repo"):
+            if not isinstance(row.get(key), str) or not row[key]:
+                raise ValueError("invalid model " + key)
+        if row["id"].lower() in seen or not re.fullmatch(r"[\w.-]+/[\w.-]+", row["gguf_repo"]):
+            raise ValueError("duplicate id or invalid repository: " + row["id"])
+        seen.add(row["id"].lower())
+        sizes = row.get("quants")
+        if not isinstance(sizes, dict) or not sizes or any(
+                q not in QUANT_ORDER or type(n) is not int or n <= 0 for q, n in sizes.items()):
+            raise ValueError("invalid quant sizes for " + row["id"])
+        files = row.get("files", {})
+        if not isinstance(files, dict) or any(
+                k not in sizes or not isinstance(v, list) or not v or
+                any(not isinstance(path, str) or not path for path in v) for k, v in files.items()):
+            raise ValueError("invalid file list")
+        for key in ("params_b", "active_b", "ugi", "natint", "writing", "w10", "score", "downloads"):
+            v = row.get(key)
+            if v is not None and (type(v) not in (int, float) or not math.isfinite(v)):
+                raise ValueError("invalid " + key)
+        if not {"ugi", "natint", "writing", "params_b"}.issubset(row):
+            raise ValueError("incomplete scores")
+        arch = row.get("arch")
+        if not isinstance(arch, dict) or not arch.get("arch"):
+            raise ValueError("missing architecture")
+        for key in ("context_length", "layers", "kv_heads", "key_len", "val_len", "sliding_window", "full_attention_interval"):
+            v = arch.get(key, 0)
+            if type(v) is not int or not 0 <= v <= (4096 if key == "layers" else 2**31):
+                raise ValueError("invalid architecture field: " + key)
+        heads = arch.get("kv_per_layer", [])
+        if not isinstance(heads, list) or any(type(v) is not int or v < 0 for v in heads):
+            raise ValueError("invalid per-layer heads")
+    return data
+
+
 def load(path=None):
-    """The newest catalog: the one `uncaged update` saved, else the bundled one."""
-    cands = [path] if path else [paths.user_catalog(), paths.bundled_catalog()]
+    """Read the newest usable copy, even if an earlier update was interrupted."""
     best = None
-    for p in cands:
-        if p and os.path.exists(p):
-            with open(p, encoding="utf-8") as f:
-                data = json.load(f)
-            if best is None or data.get("updated", "") > best.get("updated", ""):
-                best = data
+    for filename in ([path] if path else [paths.user_catalog(), paths.bundled_catalog()]):
+        try:
+            with open(filename, encoding="utf-8") as f:
+                data = validate(json.load(f))
+        except (OSError, ValueError, OverflowError) as exc:
+            if path:
+                raise
+            if not isinstance(exc, FileNotFoundError):
+                ui.warn("Skipping invalid catalog %s: %s. Run uncaged update." % (filename, exc))
+            continue
+        if best is None or data["updated"] > best["updated"]:
+            best = data
     if best is None:
-        raise SystemExit("No model catalog found. Run: uncaged update")
+        raise SystemExit("No usable catalog. Run: uncaged update")
     return annotate(best)
-
-
-TOP_SHOWN = 100     # "#N on HF" is shown up to here; below it is just a download count
 
 
 def annotate(cat):
@@ -70,26 +120,28 @@ def kv_gb(model, ctx):
     return (model.get("params_b") or 8) / 7 * 0.125e6 * ctx / GB
 
 
-def plan(model, machine, quant=None):
+def plan(model, machine, quant=None, context=None):
     """Best quant and context for one model on one machine, or None if nothing fits even slowly."""
     budget, offload, disk = machine["budget_gb"], machine["offload_gb"], machine["free_disk_gb"]
     max_ctx = (model.get("arch") or {}).get("context_length") or 32768
+    if context is not None and not 1 <= context <= max_ctx:
+        return None
+    contexts = ([context] if context is not None else
+                sorted({min(max_ctx, n) for n in CTX_STEPS}, reverse=True))
     quants = [quant] if quant else [q for q in QUANT_ORDER if q in model["quants"]]
     for verdict, limit in (("fits", budget), ("slow", offload)):
         for q in quants:
             size = model["quants"].get(q, 0) / GB
             # uncaged downloads a direct build itself, then Ollama copies it: twice the space for a while.
-            if not size or size * (2 if is_direct(model, q) else 1) + 5 > disk:
+            if not size or size * (2 if is_direct(model, q) or model.get("vision") else 1) + 5 > disk:
                 continue
-            for ctx in CTX_STEPS:
-                if ctx > max_ctx and ctx != MIN_CTX:
-                    continue
+            for ctx in contexts:
                 need = size + OVERHEAD_GB + kv_gb(model, ctx)
                 if need <= limit:
                     # A big quant is only worth it with a decent context; otherwise drop a quant.
-                    if ctx < _MIN_CTX_FOR.get(q, 0):
+                    if quant is None and context is None and ctx < _MIN_CTX_FOR.get(q, 0):
                         break
-                    return {"quant": q, "size_gb": round(size, 1), "ctx": ctx,
+                    return {"quant": q, "size_bytes": model["quants"][q], "size_gb": round(size, 1), "ctx": ctx,
                             "need_gb": round(need, 1), "verdict": verdict}
             # nothing for this quant; try a smaller one
     return None

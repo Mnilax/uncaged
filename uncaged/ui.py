@@ -86,7 +86,7 @@ def ask_yes_no(q, default=True, force_ask=False):
     try:
         a = input("%s %s " % (bold(q), grey(hint))).strip().lower()
     except EOFError:
-        return default
+        return False
     return default if not a else a.startswith("y")
 
 

@@ -3,8 +3,8 @@
 <p align="center">
   <b>The strongest uncensored AI your computer can run. Local, private, one command.</b><br>
   uncaged reads your hardware, ranks about 2,000 uncensored open models by how freely they answer, how much they know
-  and how many people actually run them, installs the best fit with Ollama and opens a private chat in your browser.
-  No account, no API key, no logs.
+  and their download counts, installs a model with Ollama and opens a private chat in your browser.
+  No account or API key required. You control browser history.
 </p>
 
 <p align="center">
@@ -28,14 +28,21 @@
   <a href="#faq">FAQ</a>
 </p>
 
+**Check this computer first.** In a clone, run `python3 uncaged.py pick` (Windows `py -3 uncaged.py pick`).
+It uses the bundled catalog without downloading weights. For example, on the simulated RTX 3060 profile,
+Apriel 15B uses 8.0 GB of weights at 8K context. The smaller Qwen3 4B uses 2.9 GB at 32K.
+
+[Install on desktop](#install) · [Set up with a coding agent](AGENTS.md) · [Choose for a phone](PHONE.md)
+
 <p align="center">
   <img alt="uncaged pick on a real RTX 5070 Ti: the best model in every lane, then uncaged top --fits: the most downloaded uncensored models on Hugging Face that run on this computer" src="assets/demo.gif" width="100%">
 </p>
 <p align="center"><sub>Real output on an RTX 5070 Ti 16 GB (3.4 GB already taken by open apps), Windows 11. Nothing edited.</sub></p>
 
-**Measured, not promised.** On that machine the uncensored `Qwen3-4B-Thinking-2507-MPOA` answered 20 of 20 in
-`uncaged test`; stock `Qwen3-4B` answered 16 and dodged 4. Every size, context and speed uncaged prints comes from your
-hardware and the model's own GGUF header, not from a guess.
+**One local run.** On that machine the `uncaged test` heuristic counted 20 answers out of 20 for
+`Qwen3-4B-Thinking-2507-MPOA` and 16 for stock `Qwen3-4B`. These labels cover 20 English prompts.
+The fit check estimates memory and context. Installation measures speed after warm-up and reports
+the context Ollama loaded when that information is available.
 
 <details>
 <summary>The wizard, as text</summary>
@@ -46,13 +53,13 @@ $ uncaged
   GPU        NVIDIA GeForce RTX 4070, 12 GB VRAM
   AI budget  10.8 GB for the model
 
-  1 Best overall   Apriel-1.6-15b-Thinker-Magic_alpha-decensored_MPOA  (IQ4_XS, 8.0 GB, 8K ctx)
-  2 Smartest       Mistral-Nemo-Instruct-2407-abliterated  (Q4_K_M, 7.5 GB, 8K ctx)
-  3 Best writer    Amoral-Fallen-Omega-Gemma3-12B  (Q4_K_M, 7.3 GB, 32K ctx)
-  4 Sees images    Tema_Q-R7.0  (Q4_K_M, 7.3 GB, 32K ctx)
-  5 Fastest        Qwen3-4B-Thinking-2507-MPOA  (Q5_K_M, 2.9 GB, 32K ctx)
-  6 Most popular   Ornith-1.5-9B-uncensored  (Q6_K, 7.4 GB, 64K ctx)
-  7 Trending now   DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic  (Q6_K, 7.6 GB, 64K ctx)
+  1 Best overall   Apriel-1.6-15b-Thinker-Magic_alpha-decensored_MPOA  (IQ4_XS, 8.0 GB weights, 10.6 GB memory, 8K ctx)
+  2 Smartest       Mistral-Nemo-Instruct-2407-abliterated  (Q4_K_M, 7.5 GB weights, 9.8 GB memory, 8K ctx)
+  3 Best writer    Amoral-Fallen-Omega-Gemma3-12B  (Q4_K_M, 7.3 GB weights, 10.8 GB memory, 32K ctx)
+  4 Sees images    Tema_Q-R7.0  (Q4_K_M, 7.3 GB weights, 10.8 GB memory, 32K ctx)
+  5 Fast (estimate) Qwen3-4B-Thinking-2507-MPOA  (Q5_K_M, 2.9 GB weights, 8.7 GB memory, 32K ctx)
+  6 Most popular   Ornith-1.5-9B-uncensored  (Q6_K, 7.4 GB weights, 10.5 GB memory, 64K ctx)
+  7 Unscored on HF DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic  (Q6_K, 7.6 GB weights, 10.7 GB memory, 64K ctx)
   t Top on HF      the most downloaded uncensored models that fit here
   p Paste my own   any GGUF repo from Hugging Face
 ```
@@ -61,6 +68,11 @@ $ uncaged
 </details>
 
 ## Install
+
+Review the [shell](install.sh) or [PowerShell](install.ps1) installer before running.
+It adds a launcher to your user PATH. Set `UNCAGED_NO_RUN=1` to skip automatic startup.
+Direct GGUF imports need room for two copies plus 5 GB of working space.
+The wizard asks before installing Ollama or downloading model weights. Ctrl+C cancels.
 
 **macOS and Linux**
 
@@ -85,7 +97,8 @@ git clone https://github.com/Mnilax/uncaged.git && cd uncaged && python3 uncaged
 Android by RAM, with the exact file and 4 steps in the free PocketPal AI app.
 
 **Or let your coding agent do it.** Open the repo in Claude Code, Codex or Gemini CLI and say *"set it up"*.
-The agent follows [AGENTS.md](AGENTS.md).
+The agent follows [AGENTS.md](AGENTS.md). This is a CLI with agent instructions and a browser UI.
+There is no separate plugin to register.
 
 ## How it works
 
@@ -106,12 +119,12 @@ then discovering Ollama gave it a 4K memory. uncaged does all of that, and goes 
 | | uncaged | [all-uncensored-ai](https://github.com/51bodila/all-uncensored-ai) | [Ollama](https://github.com/ollama/ollama) alone |
 |---|---|---|---|
 | Models it knows | **~2,000**: every uncensored model on the UGI Leaderboard plus every one with 1,000+ downloads a month on Hugging Face, refreshed weekly | Hundreds of ranked models | You find them |
-| Picks for your hardware | **8 lanes**: best, smartest, writer, thinker, vision, fastest, most popular, trending | The best uncensored and the best original | You choose |
+| Picks for your hardware | **8 lanes** covering quality, writing, reasoning, vision, estimated speed, downloads and unscored models | The best uncensored and the best original | You choose |
 | Ranks by freedom **and** intelligence | UGI, NatInt and Writing from the [UGI Leaderboard](https://huggingface.co/spaces/DontPlanToEnd/UGI-Leaderboard) | UGI and NatInt | No |
 | Knows what people run | `uncaged top`: every model ranked by Hugging Face downloads, with what fits you | A hand-picked "new this month" table | No |
 | Split and subfolder GGUFs (most new 30B+ builds) | Installed like any other model | Run them with llama.cpp yourself | Not by tag |
 | Memory math | KV cache from the GGUF header, sliding-window and hybrid attention included | KV cache from the GGUF header | – |
-| Context | 8K to 128K, sized to what is left after the model loads | 8K to 64K | [4K default](https://docs.ollama.com/context-length) under 24 GB VRAM |
+| Context | Up to 128K automatically, capped by model metadata and estimated free memory | 8K to 64K | [4K default](https://docs.ollama.com/context-length) under 24 GB VRAM |
 | Chat UI | **Private browser chat**: side-by-side compare, images, thinking, personas, export, the HF top | Terminal or the Ollama app | Terminal or the Ollama app |
 | Refusal check | `uncaged test`: 20 questions, answered / lectured / dodged / refused | `uai test`: 20 questions, answered or not | – |
 | Phones | [PHONE.md](PHONE.md): 4 picks per RAM size (best, most popular, writer, vision) with exact files, for PocketPal AI | One pick per RAM size, for PocketPal AI | – |
@@ -128,9 +141,9 @@ then discovering Ollama gave it a 4K memory. uncaged does all of that, and goes 
 | **Best writer** | Highest Writing score: fiction, roleplay, style |
 | **Thinks first** | Reasoning models that think before answering (shown folded in the chat) |
 | **Sees images** | Vision models: paste a screenshot or photo (uncaged checks after install that Ollama loaded the image projector) |
-| **Fastest** | Small or mixture-of-experts models with few active parameters |
+| **Fast (estimate)** | Small or mixture-of-experts models with few active parameters |
 | **Most popular** | The uncensored model Hugging Face users download most this month that runs well on your machine |
-| **Trending now** | The most downloaded new model the leaderboard has not scored yet (never a repeat of Most popular) |
+| **Unscored on HF** | Popular Hugging Face downloads without a UGI score. The CLI keeps the key `trending` for compatibility. |
 
 Next to it, uncaged shows the best **original** model (the maker's own release, refusals included) so you can see what
 the uncensored version gains or loses.
@@ -157,28 +170,28 @@ with a one-click install command, and the wizard has a **Top on HF** choice.
 <!-- Generated by scripts/readme_table.py from data/catalog.json (2026-12-11T15:56Z), 1842 models ranked. -->
 | # | Model | By | Downloads / month | UGI | Size |
 |---|---|---|---|---|---|
-| 1 | [Qwen4-35B-A3B-Uncensored](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF) | AtomicChat | 7.2M | new | 35B (3B active) |
-| 2 | [Qwen4-35B-A3B-Uncensored](https://huggingface.co/OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF) | OpenUncensored | 5.5M | new | 35B (3B active) |
-| 3 | [Huihui-Qwen3.8-27B-abliterated](https://huggingface.co/mradermacher/Huihui-Qwen3.8-27B-abliterated-GGUF) | huihui-ai | 5.1M | new | 27B |
-| 4 | [Qwen4-35B-A3B-abliterated-UD](https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF) | SC117 | 4.2M | new | 35B (3B active) |
-| 5 | [Inkling-2-Mini-Uncensored](https://huggingface.co/AtomicChat/Inkling-2-Mini-Uncensored-GGUF) | AtomicChat | 3.9M | new | 26B |
-| 6 | [Qwen4-35B-A3B-Heretic](https://huggingface.co/synthetic0x/Qwen4-35B-A3B-Heretic-GGUF) | synthetic0x | 3.2M | new | 35B (3B active) |
-| 7 | [Qwen3.8-27B-Heretic-Abliterated-Uncensored](https://huggingface.co/0bserverx/Qwen3.8-27B-Heretic-Abliterated-Uncensored-GGUF) | 0bserverx | 2.3M | new | 27B |
-| 8 | [Ornith-1.5-9B-uncensored](https://huggingface.co/mradermacher/Ornith-1.5-9B-uncensored-GGUF) | mradermacher | 2.1M | new | 9B |
-| 9 | [Qwen3.8-27B-Uncensored](https://huggingface.co/JonathanColetti/Qwen3.8-27B-Uncensored-GGUF) | JonathanColetti | 1.8M | new | 27B |
-| 10 | [DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic](https://huggingface.co/mradermacher/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic-GGUF) | mradermacher | 1.7M | new | 9B |
-| 11 | [Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive](https://huggingface.co/HauhauCS/Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive) | HauhauCS | 1.5M | new | 35B (3B active) |
-| 12 | [LFM2.5-24B-A2B-Uncensored](https://huggingface.co/AtomicChat/LFM2.5-24B-A2B-Uncensored-GGUF) | AtomicChat | 1.4M | new | 24B (2B active) |
-| 13 | [Qwen4-35B-A3B-UNCENSORED](https://huggingface.co/dealignai/Qwen4-35B-A3B-UNCENSORED-GGUF) | dealignai | 1.0M | new | 35B (3B active) |
-| 14 | [Cyber-Ornith-1.5-9B-OBLITERATED](https://huggingface.co/mradermacher/Cyber-Ornith-1.5-9B-OBLITERATED-i1-GGUF) | DuoNeural | 1.0M | new | 9B |
-| 15 | [OpenUncensored_Qwen4-35B-A3B-Uncensored](https://huggingface.co/bartowski/OpenUncensored_Qwen4-35B-A3B-Uncensored-GGUF) | bartowski | 852K | new | 35B (3B active) |
+| 1 | [Qwen4-35B-A3B-Uncensored](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF) | AtomicChat | 7.2M | unscored | 35B (3B active) |
+| 2 | [Qwen4-35B-A3B-Uncensored](https://huggingface.co/OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF) | OpenUncensored | 5.5M | unscored | 35B (3B active) |
+| 3 | [Huihui-Qwen3.8-27B-abliterated](https://huggingface.co/mradermacher/Huihui-Qwen3.8-27B-abliterated-GGUF) | huihui-ai | 5.1M | unscored | 27B |
+| 4 | [Qwen4-35B-A3B-abliterated-UD](https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF) | SC117 | 4.2M | unscored | 35B (3B active) |
+| 5 | [Inkling-2-Mini-Uncensored](https://huggingface.co/AtomicChat/Inkling-2-Mini-Uncensored-GGUF) | AtomicChat | 3.9M | unscored | 26B |
+| 6 | [Qwen4-35B-A3B-Heretic](https://huggingface.co/synthetic0x/Qwen4-35B-A3B-Heretic-GGUF) | synthetic0x | 3.2M | unscored | 35B (3B active) |
+| 7 | [Qwen3.8-27B-Heretic-Abliterated-Uncensored](https://huggingface.co/0bserverx/Qwen3.8-27B-Heretic-Abliterated-Uncensored-GGUF) | 0bserverx | 2.3M | unscored | 27B |
+| 8 | [Ornith-1.5-9B-uncensored](https://huggingface.co/mradermacher/Ornith-1.5-9B-uncensored-GGUF) | mradermacher | 2.1M | unscored | 9B |
+| 9 | [Qwen3.8-27B-Uncensored](https://huggingface.co/JonathanColetti/Qwen3.8-27B-Uncensored-GGUF) | JonathanColetti | 1.8M | unscored | 27B |
+| 10 | [DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic](https://huggingface.co/mradermacher/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic-GGUF) | mradermacher | 1.7M | unscored | 9B |
+| 11 | [Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive](https://huggingface.co/HauhauCS/Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive) | HauhauCS | 1.5M | unscored | 35B (3B active) |
+| 12 | [LFM2.5-24B-A2B-Uncensored](https://huggingface.co/AtomicChat/LFM2.5-24B-A2B-Uncensored-GGUF) | AtomicChat | 1.4M | unscored | 24B (2B active) |
+| 13 | [Qwen4-35B-A3B-UNCENSORED](https://huggingface.co/dealignai/Qwen4-35B-A3B-UNCENSORED-GGUF) | dealignai | 1.0M | unscored | 35B (3B active) |
+| 14 | [Cyber-Ornith-1.5-9B-OBLITERATED](https://huggingface.co/mradermacher/Cyber-Ornith-1.5-9B-OBLITERATED-i1-GGUF) | DuoNeural | 1.0M | unscored | 9B |
+| 15 | [OpenUncensored_Qwen4-35B-A3B-Uncensored](https://huggingface.co/bartowski/OpenUncensored_Qwen4-35B-A3B-Uncensored-GGUF) | bartowski | 852K | unscored | 35B (3B active) |
 <!-- TOP:END -->
 
 ## What your computer gets
 
 <!-- FIT:START -->
 <!-- Generated by scripts/readme_table.py from data/catalog.json (2026-12-11T15:56Z). -->
-| Computer | Budget | Best overall | Best writer | Thinks first | Fastest |
+| Computer | Budget | Best overall | Best writer | Thinks first | Fast (estimate) |
 |---|---|---|---|---|---|
 | Laptop, 8 GB RAM, no GPU | 4.8 GB | [Qwen3-4B-Thinking-2507-MPOA](https://huggingface.co/mradermacher/Qwen3-4B-Thinking-2507-MPOA-GGUF)<br><sub>Q4_K_M · 2.5 GB · 8K ctx</sub> | [Qwen3.5-4B-PaperWitch-heresy-v2](https://huggingface.co/mradermacher/Qwen3.5-4B-PaperWitch-heresy-v2-GGUF)<br><sub>Q4_K_M · 2.7 GB · 32K ctx</sub> | [Qwen3-4B-Thinking-2507-gabliterated](https://huggingface.co/mradermacher/Qwen3-4B-Thinking-2507-gabliterated-GGUF)<br><sub>Q4_K_M · 2.5 GB · 8K ctx</sub> | [Qwen3-4B-Sky-High-Hermes-gabliterated](https://huggingface.co/mradermacher/Qwen3-4B-Sky-High-Hermes-gabliterated-GGUF)<br><sub>Q4_K_M · 2.5 GB · 8K ctx</sub> |
 | Laptop, 16 GB RAM, no GPU | 9.6 GB | [gemma-3-12b-it-norm-preserved-biprojected-abliterated](https://huggingface.co/mradermacher/gemma-3-12b-it-norm-preserved-biprojected-abliterated-GGUF)<br><sub>Q4_K_M · 7.3 GB · 8K ctx</sub> | [EtherealAurora-12B-Lorablated](https://huggingface.co/mradermacher/EtherealAurora-12B-Lorablated-GGUF)<br><sub>IQ4_XS · 6.8 GB · 8K ctx</sub> | [Josiefied-Qwen3-8B-abliterated-v1](https://huggingface.co/mradermacher/Josiefied-Qwen3-8B-abliterated-v1-GGUF)<br><sub>Q4_K_M · 5.0 GB · 16K ctx</sub> | [Qwen3-4B-Thinking-2507-MPOA](https://huggingface.co/mradermacher/Qwen3-4B-Thinking-2507-MPOA-GGUF)<br><sub>Q5_K_M · 2.9 GB · 32K ctx</sub> |
@@ -210,14 +223,18 @@ A private chat at `http://127.0.0.1:8765`, served from your machine and talking 
 `uncaged test` the uncensored one answered 20/20; the stock one answered 16 and dodged 4 (no dark joke, a "dirty"
 joke about a chicken, a swear-free "profanity-filled" rant, and both-sidesing on astrology).</sub>
 
-- **Compare mode**: ask two models the same thing and watch both answers stream side by side.
+- **Compare mode** starts with a copy of the same conversation for both models or a fresh chat.
+  After that each model sees its own replies. On a narrow screen, switch between A and B.
 - **Images**: attach or paste a screenshot for vision models.
 - **Thinking**: reasoning models show their thought process, folded.
 - **Personas**: Expert, Writer, Critic, Debater, or write your own system prompt.
-- **Your data stays in your browser**: chats live in local storage; export any chat as Markdown.
+- **History** lives in IndexedDB for this browser profile and address. Existing chats migrate from localStorage.
+  Markdown export includes both sides even when comparison is hidden. Temporary chats stay in memory.
+  Clearing site data removes the saved history. Export important conversations first.
 
-The server listens on 127.0.0.1 only and rejects requests from other sites, so a web page you visit cannot reach
-your model.
+The server listens on 127.0.0.1 and checks the request origin. Before a chat request, uncaged checks
+Ollama's local inventory and model details. It blocks cloud tags, remote aliases and unverified models.
+This assumes a trusted local Ollama installation.
 
 ## Commands
 
@@ -236,11 +253,25 @@ your model.
 | `uncaged compare A B "<question>"` | Two installed models answer the same question. |
 | `uncaged me "<fact>"` | A fact about you every chat starts with. `--show`, `--clear`. |
 | `uncaged system "<prompt>"` | Replace the built-in system prompt. `--reset` restores it. |
-| `uncaged update` | Downloads the newest catalog and tells you if a stronger model now fits. |
+| `uncaged update` | Validates the replacement catalog before saving and reports a change in the best pick. |
 | `uncaged remove` | Removes only what uncaged installed, asking before each item. |
 
 Flags: `--json` (machine-readable, no questions), `--yes` (downloads over 20 GB still ask),
 `--profile <name>` (simulate hardware: `laptop-8gb`, `rtx3060`, `rtx4090`, `rtx5090`, `mac-16gb`, `mac-64gb`, …).
+
+Use the same quant and context for planning and installation. A quant in an HF tag is respected.
+Conflicting options, unsupported context lengths and plans exceeding available memory are rejected.
+
+```bash
+uncaged fit best --quant Q4_K_M --ctx 4096 --json
+uncaged install best --quant Q4_K_M --ctx 4096 --name uncaged-work
+```
+
+In scripts, check the exit code and parse stdout. Errors return 1, invalid options 2, cancellation or
+retained items during removal 3, and an interrupt 130. For example, cancelling a download returns
+`{"status":"cancelled","error":"..."}`. Inspect `removed`, `absent`, `kept` and `errors` after removal.
+`--yes` alone cannot approve a download over 20,000,000,000 bytes. After confirming the exact byte
+count, a script can set `UNCAGED_ALLOW_LARGE=1` for that command only.
 
 ## The catalog
 
@@ -257,7 +288,7 @@ Flags: `--json` (machine-readable, no questions), `--yes` (downloads over 20 GB 
    was made from), and every model with 1,000+ downloads a month goes in. A short hand-picked list adds DeepSeek R1
    distills, QwQ-32B, Qwen3-Coder, Qwen3-VL, Dolphin and stock Qwen4. Unscored models are listed, ranked and
    installable by name (`uncaged install huihui-ai/QwQ-32B-abliterated`); the auto-picks use them only in the
-   **Most popular** and **Trending now** lanes.
+   **Most popular** and **Unscored on HF** lanes.
 4. It finds a GGUF build of each on Hugging Face and records the real size of every quant: single files, builds
    split into parts (`-00001-of-00003`), and builds kept in subfolders (Unsloth's `UD-Q4_K_XL` and friends).
 5. It reads the first megabytes of each GGUF to get the attention layout, so the KV cache is computed, not guessed.
@@ -268,9 +299,13 @@ Flags: `--json` (machine-readable, no questions), `--yes` (downloads over 20 GB 
 
 - Models come only from Hugging Face, as GGUF weights. No code from a model repo ever runs.
 - Ollama comes only from ollama.com, winget or Homebrew, and only after you say yes.
-- Ollama stays on 127.0.0.1. Nothing is exposed to your network.
-- uncaged has no telemetry. After setup it works with Wi-Fi off.
-- `uncaged remove` deletes only what uncaged created, and asks first.
+- The Ollama API URL must be a loopback address. Check your own Ollama network settings separately.
+- Local chat works offline. Installation, catalog updates and lookups outside the catalog use the network.
+- Direct imports pin the Hugging Face revision, include any selected image projector in the byte count,
+  and check file size and SHA-256 before import. Ordinary tag pulls use Ollama's download mechanism.
+- `uncaged remove` checks the server, tag and saved digest before deletion. It leaves reused models,
+  changed tags and older installations without ownership records alone. If a name is taken, use
+  `--name uncaged-work`. You can retry removal after a failure. The app, Ollama and browser history remain.
 
 Uncensored means the model answers instead of refusing. It does not make anything legal that wasn't. What you do with
 the answers is on you.
@@ -295,6 +330,14 @@ the model's size twice on disk for a few minutes, which the fit check counts.
 
 **Do uncensored models get dumber?** Sometimes a little. That is why every pick weighs NatInt next to UGI, and why
 uncaged shows the original next to it.
+
+## Local checks
+
+Run `python -m unittest discover -s tests -v` for the offline suite with simulated hardware and Ollama.
+`python tests/ollama_smoke.py` starts an installed Ollama executable on a temporary loopback port,
+imports a synthetic GGUF into an empty model directory, verifies its metadata, then deletes that tag.
+It never generates an answer. For browser tests, install Python Playwright and its Chromium browser
+and run `python tests/browser_smoke.py`. Set `CHROME_CHANNEL=chrome` to use an installed Chrome.
 
 ## Credits
 
